@@ -1,0 +1,374 @@
+#include <stddef.h>
+#include <psxgpu.h>
+#include <inline_c.h>
+#include "stage.h"
+
+#define MAX_SV   1900
+#define MAX_SF   1200
+#define MAX_OBJ  64
+
+/* Ground level around the ring: the ring is a platform, its top at y = 0. */
+#define GROUND   300
+#define RING     2600
+
+typedef struct {
+	uint16_t v[4];
+	uint32_t colour;     /* the GPU's command and colour word, lit when built */
+	uint32_t uv01, uv23; /* texture coordinates (textured faces), CLUT and page added when drawn */
+} StageFace;
+
+/* An object: a range of vertices and faces with a bounding sphere, skipped
+ * whole when the sphere is out of view. */
+typedef struct {
+	uint16_t v0, v1, f0, f1;
+	SVECTOR  centre;
+	int      radius;
+} StageObject;
+
+static SVECTOR     verts[MAX_SV];
+static StageFace   faces[MAX_SF];
+static StageObject objects[MAX_OBJ];
+static int         n_verts, n_faces, n_objects;
+static uint32_t    sxy[MAX_SV];
+static int16_t     sz[MAX_SV];
+static uint32_t    clut_word, tpage_word;
+
+/* The light, as the fighters' (towards the scene, 4096 = 1.0). */
+static const int LIGHT[3] = { -2365, -2365, -2365 };
+
+static void begin_object(void) {
+	objects[n_objects].v0 = (uint16_t) n_verts;
+	objects[n_objects].f0 = (uint16_t) n_faces;
+}
+
+static void end_object(void) {
+	StageObject *o = &objects[n_objects++];
+	o->v1 = (uint16_t) n_verts;
+	o->f1 = (uint16_t) n_faces;
+
+	/* Bounding sphere: the box's centre, and its farthest vertex. */
+	int lo[3] = { 99999, 99999, 99999 }, hi[3] = { -99999, -99999, -99999 };
+	for (int i = o->v0; i < o->v1; i++) {
+		int c[3] = { verts[i].vx, verts[i].vy, verts[i].vz };
+		for (int k = 0; k < 3; k++) {
+			if (c[k] < lo[k]) lo[k] = c[k];
+			if (c[k] > hi[k]) hi[k] = c[k];
+		}
+	}
+	o->centre = (SVECTOR) { (int16_t) ((lo[0] + hi[0]) / 2), (int16_t) ((lo[1] + hi[1]) / 2),
+		(int16_t) ((lo[2] + hi[2]) / 2), 0 };
+	int dx = (hi[0] - lo[0]) / 2, dy = (hi[1] - lo[1]) / 2, dz = (hi[2] - lo[2]) / 2;
+	o->radius = SquareRoot0(dx * dx + dy * dy + dz * dz) + 1;
+}
+
+/* Texture tiles in the stage's page (64 x 64 texels each). */
+enum { T_NONE = -1, T_STONE = 0, T_STONE2 = 1, T_WINDOWS = 2, T_WINDOWS2 = 3 };
+
+/*
+ * A flat grid of nu x nv quads from corner o along u and v (whole lengths),
+ * facing n_out (outward, roughly unit, 4096 = 1.0). Lit once, here.
+ */
+static void add_grid(const int o[3], const int u[3], const int v[3], int nu, int nv,
+	const int n_out[3], int r, int g, int b, int tile) {
+	/* Visible faces have (b - a) x (c - a) pointing into the solid, the same
+	 * winding as the fighters': swap u and v if the cross points outwards. */
+	int cx = u[1] * v[2] / 64 - u[2] * v[1] / 64;
+	int cy = u[2] * v[0] / 64 - u[0] * v[2] / 64;
+	int cz = u[0] * v[1] / 64 - u[1] * v[0] / 64;
+	const int *U = u, *V = v;
+	if (cx / 64 * n_out[0] + cy / 64 * n_out[1] + cz / 64 * n_out[2] > 0) {
+		U = v; V = u;
+		int t = nu; nu = nv; nv = t;
+	}
+
+	int base = n_verts;
+	for (int j = 0; j <= nv; j++)
+		for (int i = 0; i <= nu; i++)
+			verts[n_verts++] = (SVECTOR) {
+				(int16_t) (o[0] + U[0] * i / nu + V[0] * j / nv),
+				(int16_t) (o[1] + U[1] * i / nu + V[1] * j / nv),
+				(int16_t) (o[2] + U[2] * i / nu + V[2] * j / nv), 0 };
+
+	/* Flat lighting as on the fighters: lit when the inward normal meets the light. */
+	int dot = -(n_out[0] * LIGHT[0] + n_out[1] * LIGHT[1] + n_out[2] * LIGHT[2]) >> 12;
+	int lum = 70 + (dot > 0 ? dot * 150 / 4096 : 0);
+	uint32_t rgb = (uint32_t) (r * lum >> 8) | (uint32_t) (g * lum >> 8) << 8 | (uint32_t) (b * lum >> 8) << 16;
+
+	for (int j = 0; j < nv; j++) {
+		for (int i = 0; i < nu; i++) {
+			StageFace *f = &faces[n_faces++];
+			int a = base + j * (nu + 1) + i;
+			f->v[0] = (uint16_t) a;
+			f->v[1] = (uint16_t) (a + 1);
+			f->v[2] = (uint16_t) (a + nu + 1);
+			f->v[3] = (uint16_t) (a + nu + 2);
+			if (tile == T_NONE) {
+				f->colour = 0x28000000u | rgb;
+				f->uv01 = f->uv23 = 0;
+			} else {
+				int tu = (tile & 1) * 64, tv = (tile >> 1) * 64;
+				uint32_t u0 = (uint32_t) tu, u1 = (uint32_t) (tu + 63);
+				uint32_t v0 = (uint32_t) tv, v1 = (uint32_t) (tv + 63);
+				f->colour = 0x2c000000u | rgb;
+				f->uv01 = (u0 | v0 << 8) | (u1 | v0 << 8) << 16;
+				f->uv23 = (u0 | v1 << 8) | (u1 | v1 << 8) << 16;
+			}
+		}
+	}
+}
+
+/* A box standing on y = top + height, its four sides and its top. */
+static void add_box(int x0, int z0, int x1, int z1, int top, int bottom, int rows,
+	int r, int g, int b, int tile) {
+	const int sx = x1 - x0, sz_ = z1 - z0, h = bottom - top;
+	int cols_x = sx / 1500 + 1, cols_z = sz_ / 1500 + 1;
+	begin_object();
+	add_grid((int[]) { x0, top, z0 }, (int[]) { sx, 0, 0 }, (int[]) { 0, h, 0 }, cols_x, rows, (int[]) { 0, 0, -4096 }, r, g, b, tile);
+	add_grid((int[]) { x0, top, z1 }, (int[]) { sx, 0, 0 }, (int[]) { 0, h, 0 }, cols_x, rows, (int[]) { 0, 0, 4096 }, r, g, b, tile);
+	add_grid((int[]) { x0, top, z0 }, (int[]) { 0, 0, sz_ }, (int[]) { 0, h, 0 }, cols_z, rows, (int[]) { -4096, 0, 0 }, r, g, b, tile);
+	add_grid((int[]) { x1, top, z0 }, (int[]) { 0, 0, sz_ }, (int[]) { 0, h, 0 }, cols_z, rows, (int[]) { 4096, 0, 0 }, r, g, b, tile);
+	add_grid((int[]) { x0, top, z0 }, (int[]) { sx, 0, 0 }, (int[]) { 0, 0, sz_ }, 1, 1, (int[]) { 0, -4096, 0 }, r - 30, g - 30, b - 30, T_NONE);
+	end_object();
+}
+
+/* ---- Texture: generated stone and windows --------------------------------- */
+
+static inline uint16_t bgr15(int r, int g, int b) {
+	uint16_t c = (uint16_t) ((r >> 3) | (g >> 3) << 5 | (b >> 3) << 10);
+	return c ? c : 0x0421;
+}
+
+static inline int noise(int x, int y) {
+	uint32_t h = (uint32_t) (x * 374761393 + y * 668265263);
+	h = (h ^ (h >> 13)) * 1274126177u;
+	return (int) (h >> 28);
+}
+
+/* Palette: 0 mortar, 1-6 stone, 7-9 concrete, 10-11 dark windows, 12-13 lit, 14-15 trim. */
+static int stage_texel(int x, int y) {
+	int tile = (x >> 6) + ((y >> 6) << 1), tx = x & 63, ty = y & 63;
+	switch (tile) {
+	case T_STONE: case T_STONE2: {
+		/* Courses of stone blocks, offset every other course. */
+		int course = ty / 16, off = (course & 1) * 12 + (tile == T_STONE2) * 6;
+		if ((ty & 15) == 0 || ((tx + off) % 24) == 0)
+			return 0;
+		int shade = ((tx + off) / 24 * 5 + course * 3) % 4;
+		return 1 + shade + (noise(x, y) > 12);
+	}
+	case T_WINDOWS: case T_WINDOWS2: {
+		/* A building's face: floors of windows, some lit. */
+		int wx = tx % 16, wy = ty % 16;
+		if (wx < 3 || wx > 12 || wy < 4 || wy > 12)
+			return 7 + (noise(x >> 2, y >> 2) > 12);
+		int lit = noise(tx / 16 + tile * 7, ty / 16) > 9;
+		return lit ? 12 + (wy > 8) : 10 + (wy > 8);
+	}
+	default:
+		return 14;
+	}
+}
+
+static void upload_texture(int vram_x, int clut_y) {
+	static uint32_t page[256 * 128 / 8];   /* only the top half of the page is used */
+	uint16_t clut[16];
+
+	clut[0] = bgr15(40, 34, 30);
+	for (int i = 1; i <= 6; i++)
+		clut[i] = bgr15(110 + i * 16, 100 + i * 14, 88 + i * 12);
+	clut[7]  = bgr15(96, 92, 100);  clut[8]  = bgr15(112, 108, 116); clut[9] = bgr15(80, 76, 84);
+	clut[10] = bgr15(30, 36, 60);   clut[11] = bgr15(22, 26, 46);
+	clut[12] = bgr15(250, 210, 120); clut[13] = bgr15(220, 170, 90);
+	clut[14] = bgr15(60, 56, 52);   clut[15] = bgr15(140, 130, 120);
+
+	RECT cr = { 0, (int16_t) clut_y, 16, 1 };
+	LoadImage(&cr, (const uint32_t *) clut);
+	DrawSync(0);
+
+	for (int y = 0; y < 128; y++)
+		for (int x = 0; x < 256; x += 8) {
+			uint32_t w = 0;
+			for (int k = 0; k < 8; k++)
+				w |= (uint32_t) stage_texel(x + k, y) << (4 * k);
+			page[(y * 256 + x) / 8] = w;
+		}
+	RECT pr = { (int16_t) vram_x, 0, 64, 128 };
+	LoadImage(&pr, page);
+	DrawSync(0);
+
+	clut_word  = (uint32_t) getClut(0, clut_y) << 16;
+	tpage_word = (uint32_t) getTPage(0, 0, vram_x, 0) << 16;
+}
+
+/* ---- Building the stage ------------------------------------------------- */
+
+int stage_init(int vram_x, int clut_y) {
+	n_verts = n_faces = n_objects = 0;
+	upload_texture(vram_x, clut_y);
+
+	/* The ring's platform: its four sides, from its top (y = 0) down to the ground. */
+	const int side_n[4][3] = { { 0, 0, -4096 }, { 0, 0, 4096 }, { -4096, 0, 0 }, { 4096, 0, 0 } };
+	begin_object();
+	add_grid((int[]) { -RING, 0, -RING }, (int[]) { 2 * RING, 0, 0 }, (int[]) { 0, GROUND, 0 }, 16, 1, side_n[0], 150, 120, 100, T_STONE2);
+	add_grid((int[]) { -RING, 0,  RING }, (int[]) { 2 * RING, 0, 0 }, (int[]) { 0, GROUND, 0 }, 16, 1, side_n[1], 150, 120, 100, T_STONE2);
+	add_grid((int[]) { -RING, 0, -RING }, (int[]) { 0, 0, 2 * RING }, (int[]) { 0, GROUND, 0 }, 16, 1, side_n[2], 150, 120, 100, T_STONE2);
+	add_grid((int[]) {  RING, 0, -RING }, (int[]) { 0, 0, 2 * RING }, (int[]) { 0, GROUND, 0 }, 16, 1, side_n[3], 150, 120, 100, T_STONE2);
+	end_object();
+
+	/* The arena's ground, around the platform: four slabs, each a grid. */
+	const int G = 9000;
+	begin_object();
+	add_grid((int[]) { -G, GROUND, -G }, (int[]) { 2 * G, 0, 0 }, (int[]) { 0, 0, G - RING }, 8, 3, (int[]) { 0, -4096, 0 }, 120, 100, 80, T_NONE);
+	add_grid((int[]) { -G, GROUND, RING }, (int[]) { 2 * G, 0, 0 }, (int[]) { 0, 0, G - RING }, 8, 3, (int[]) { 0, -4096, 0 }, 120, 100, 80, T_NONE);
+	add_grid((int[]) { -G, GROUND, -RING }, (int[]) { G - RING, 0, 0 }, (int[]) { 0, 0, 2 * RING }, 3, 3, (int[]) { 0, -4096, 0 }, 112, 94, 76, T_NONE);
+	add_grid((int[]) { RING, GROUND, -RING }, (int[]) { G - RING, 0, 0 }, (int[]) { 0, 0, 2 * RING }, 3, 3, (int[]) { 0, -4096, 0 }, 112, 94, 76, T_NONE);
+	end_object();
+
+	/* Four stone pillars at the ring's corners. */
+	for (int i = 0; i < 4; i++) {
+		int x = (i & 1) ? 3400 : -3900, z = (i & 2) ? 3400 : -3900;
+		add_box(x, z, x + 500, z + 500, GROUND - 3200, GROUND, 4, 160, 140, 120, T_STONE);
+	}
+
+	/* The arena wall, all round, facing in. */
+	const int W = G, top = GROUND - 2600;
+	begin_object();
+	add_grid((int[]) { -W, top, -W }, (int[]) { 2 * W, 0, 0 }, (int[]) { 0, 2600, 0 }, 8, 3, (int[]) { 0, 0, 4096 }, 150, 130, 110, T_STONE);
+	end_object();
+	begin_object();
+	add_grid((int[]) { -W, top, W }, (int[]) { 2 * W, 0, 0 }, (int[]) { 0, 2600, 0 }, 8, 3, (int[]) { 0, 0, -4096 }, 150, 130, 110, T_STONE);
+	end_object();
+	begin_object();
+	add_grid((int[]) { -W, top, -W }, (int[]) { 0, 0, 2 * W }, (int[]) { 0, 2600, 0 }, 8, 3, (int[]) { 4096, 0, 0 }, 140, 122, 104, T_STONE);
+	end_object();
+	begin_object();
+	add_grid((int[]) { W, top, -W }, (int[]) { 0, 0, 2 * W }, (int[]) { 0, 2600, 0 }, 8, 3, (int[]) { -4096, 0, 0 }, 140, 122, 104, T_STONE);
+	end_object();
+
+	/* A skyline of blocks beyond the wall, all round. */
+	for (int i = 0; i < 28; i++) {
+		int a = 4096 * i / 28 + noise(i, 1) * 20;
+		int dist = 14000 + noise(i, 2) * 300;
+		int cx = icos(a) * dist / 4096, cz = isin(a) * dist / 4096;
+		int w = 1600 + noise(i, 3) * 120, d = 1600 + noise(i, 4) * 120;
+		int h = 4000 + noise(i, 5) * 420;
+		add_box(cx - w / 2, cz - d / 2, cx + w / 2, cz + d / 2, GROUND - h, GROUND, 2,
+			130 + noise(i, 6) * 2, 128, 140, (i & 1) ? T_WINDOWS : T_WINDOWS2);
+	}
+	return n_faces;
+}
+
+/* ---- Drawing ------------------------------------------------------------- */
+
+int stage_draw(DrawContext *ctx) {
+	uint32_t *ot = ctx->ot, *prim = ctx->next_prim, *end = ctx->prim_end - 12;
+	const int ot_last = ctx->ot_length - 1;
+	int drawn = 0;
+
+	gte_SetRotMatrix(&ctx->camera);
+	gte_SetTransMatrix(&ctx->camera);
+
+	for (int ob = 0; ob < n_objects; ob++) {
+		const StageObject *o = &objects[ob];
+
+		/* Skip objects whose bounding sphere is behind the camera or off the
+		 * sides of the view (the projection's centre is the screen's). */
+		uint32_t c_xy;
+		int16_t  c_z;
+		gte_ldv0(&o->centre);
+		gte_rtps();
+		gte_stsxy(&c_xy);
+		gte_stsz(&c_z);
+		int r = o->radius;
+		if (c_z + r < 100)
+			continue;
+		if (c_z > r) {
+			int sx = (int16_t) c_xy, reach = r * 400 / (c_z - r) + 1;
+			if (sx + reach < 0 || sx - reach > 320)
+				continue;
+		}
+
+		int i = o->v0;
+		for (; i + 3 <= o->v1; i += 3) {
+			gte_ldv3(&verts[i], &verts[i + 1], &verts[i + 2]);
+			gte_rtpt();
+			gte_stsxy3(&sxy[i], &sxy[i + 1], &sxy[i + 2]);
+			gte_stsz3(&sz[i], &sz[i + 1], &sz[i + 2]);
+		}
+		for (; i < o->v1; i++) {
+			gte_ldv0(&verts[i]);
+			gte_rtps();
+			gte_stsxy(&sxy[i]);
+			gte_stsz(&sz[i]);
+		}
+
+		for (const StageFace *f = &faces[o->f0], *fe = &faces[o->f1]; f < fe; f++) {
+			const uint32_t a = sxy[f->v[0]], b = sxy[f->v[1]], c = sxy[f->v[2]], d = sxy[f->v[3]];
+
+			/* Too near, or too far off the screen for the GPU to draw it. */
+			if (sz[f->v[0]] < 64 || sz[f->v[1]] < 64 || sz[f->v[2]] < 64 || sz[f->v[3]] < 64)
+				continue;
+			const int ax = (int16_t) a, ay = (int32_t) a >> 16;
+			const int bx = (int16_t) b, by = (int32_t) b >> 16;
+			const int cx = (int16_t) c, cy = (int32_t) c >> 16;
+			const int dx = (int16_t) d, dy = (int32_t) d >> 16;
+			if ((ax < -600) + (bx < -600) + (cx < -600) + (dx < -600) ||
+				(ax > 900) + (bx > 900) + (cx > 900) + (dx > 900) ||
+				(ay < -300) + (by < -300) + (cy < -300) + (dy < -300) ||
+				(ay > 500) + (by > 500) + (cy > 500) + (dy > 500))
+				continue;
+
+			/* Back-face culling, as the fighters'. */
+			if ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax) <= 0)
+				continue;
+			if (prim >= end)
+				goto full;
+
+			int z = (sz[f->v[0]] + sz[f->v[1]] + sz[f->v[2]] + sz[f->v[3]]) >> 5;
+			if (z > ot_last)
+				z = ot_last;
+
+			if (f->uv01) {
+				prim[0] = (9u << 24) | (ot[z] & 0x00ffffff);
+				prim[1] = f->colour;
+				prim[2] = a; prim[3] = (f->uv01 & 0xffff) | clut_word;
+				prim[4] = b; prim[5] = (f->uv01 >> 16) | tpage_word;
+				prim[6] = c; prim[7] = f->uv23 & 0xffff;
+				prim[8] = d; prim[9] = f->uv23 >> 16;
+				ot[z] = (uint32_t) prim & 0x00ffffff;
+				prim += 10;
+			} else {
+				prim[0] = (5u << 24) | (ot[z] & 0x00ffffff);
+				prim[1] = f->colour;
+				prim[2] = a; prim[3] = b; prim[4] = c; prim[5] = d;
+				ot[z] = (uint32_t) prim & 0x00ffffff;
+				prim += 6;
+			}
+			drawn++;
+		}
+	}
+full:
+	ctx->next_prim = prim;
+	return drawn;
+}
+
+void stage_sky(DrawContext *ctx, int width, int height) {
+	uint32_t *ot = &ctx->ot[ctx->ot_length - 1], *prim = ctx->next_prim;
+	/* Only the band above the arena wall: below it the wall and floor cover
+	 * the screen, and drawing the sky there would only cost fill. */
+	const int horizon = height * 2 / 5;
+
+	/* One gradient quad (POLY_G4), added last to the deepest slot so it's drawn first. */
+	const uint32_t top = 0x5a2c3c, low = 0x5090e6;   /* BGR: dusk above, haze at the horizon */
+	prim[0] = (8u << 24) | (*ot & 0x00ffffff);
+	prim[1] = 0x38000000u | top;
+	prim[2] = 0;
+	prim[3] = top;
+	prim[4] = (uint32_t) width;
+	prim[5] = low;
+	prim[6] = (uint32_t) horizon << 16;
+	prim[7] = low;
+	prim[8] = (uint32_t) horizon << 16 | (uint32_t) width;
+	*ot = (uint32_t) prim & 0x00ffffff;
+	ctx->next_prim = prim + 9;
+}

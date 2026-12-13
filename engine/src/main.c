@@ -24,6 +24,7 @@
 #include <inline_c.h>
 #include <stdio.h>
 #include "fighter.h"
+#include "stage.h"
 
 
 #define SCREEN_W    320
@@ -56,8 +57,8 @@ static void video_init(void) {
 	for (int i = 0; i < 2; i++) {
 		SetDefDrawEnv(&frames[i].draw, 0, i ? 0 : SCREEN_H, SCREEN_W, SCREEN_H);
 		SetDefDispEnv(&frames[i].disp, 0, i ? SCREEN_H : 0, SCREEN_W, SCREEN_H);
-		setRGB0(&frames[i].draw, 24, 28, 44);
-		frames[i].draw.isbg = 1;
+		setRGB0(&frames[i].draw, 44, 60, 88);
+		frames[i].draw.isbg = 1;   /* cleared; the sky covers the top */
 		frames[i].draw.dtd  = 1;
 	}
 
@@ -127,7 +128,7 @@ static int ring_draw(DrawContext *ctx) {
 				continue;
 
 			/* The floor goes behind everything standing on it. */
-			int depth = ((ring_sz[a] + ring_sz[b] + ring_sz[c] + ring_sz[d]) >> 4) + 32;
+			int depth = ((ring_sz[a] + ring_sz[b] + ring_sz[c] + ring_sz[d]) >> 5) + 16;
 			if (depth > ot_last)
 				depth = ot_last;
 
@@ -208,6 +209,7 @@ int main(int argc, const char **argv) {
 
 	int quads, tris;
 	int per_fighter = fighter_mesh_init(&quads, &tris);
+	int stage_polys = stage_init(576, 482);
 
 	/* Each faces the other: the model's front is -Z. */
 	static Fighter fighters[2];
@@ -228,6 +230,7 @@ int main(int argc, const char **argv) {
 	int fps = 0, frames_this_second = 0, last_second = VSync(-1);
 	int cpu_lines = 0, gpu_lines = 0, drawn = 0, ring_polys = 0;
 	int t_start = 0, t_ring = 0, t_a = 0, t_b = 0;   /* scanlines since the last VSync() */
+	int t_stage = 0, stage_drawn = 0;
 
 	for (;;) {
 		Frame *f = &frames[cur];
@@ -287,6 +290,8 @@ int main(int argc, const char **argv) {
 		t_start = VSync(1);
 		ring_polys = ring_draw(&ctx);
 		t_ring = VSync(1);
+		stage_drawn = stage_draw(&ctx);
+		t_stage = VSync(1);
 		if (!paused)
 			fighter_update(&fighters[0], &fighters[1]);
 		fighter_draw(&fighters[0], &ctx);
@@ -348,13 +353,16 @@ int main(int argc, const char **argv) {
 		 * wait for the GPU to finish first). */
 		if (show_stats) {
 			sprintf(text,
-				"2X%d POLYS %s  FPS %d\n"
-				"CPU %d (RING %d F1 %d F2 %d)\n"
+				"2X%d + STAGE %d/%d  %s FPS %d\n"
+				"CPU %d (RING %d STG %d F1 %d F2 %d)\n"
 				"GPU DONE %d / %d LINES",
-				per_fighter, orbit ? "ORBIT" : "FIGHT", fps,
-				cpu_lines, t_ring - t_start, t_a - t_ring, t_b - t_a, gpu_lines, FRAME_LINES);
+				per_fighter, stage_drawn + ring_polys, stage_polys + RING_CELLS * RING_CELLS,
+				orbit ? "ORBIT" : "FIGHT", fps, cpu_lines, t_ring - t_start, t_stage - t_ring,
+				t_a - t_stage, t_b - t_a, gpu_lines, FRAME_LINES);
 			ctx.next_prim = (uint32_t *) FntSort(&f->ot[0], ctx.next_prim, 8, SCREEN_H - 30, text);
 		}
+
+		stage_sky(&ctx, SCREEN_W, SCREEN_H);
 
 		DrawSync(0);
 		gpu_lines = VSync(1);

@@ -528,7 +528,7 @@ void fighter_draw(const Fighter *f, DrawContext *ctx) {
 			uint32_t z;
 			if (quad) {
 				const uint32_t i3 = w0 >> 24;
-				z = (uint32_t) (sz[i0] + sz[i1] + sz[i2] + sz[i3]) >> 4;
+				z = (uint32_t) (sz[i0] + sz[i1] + sz[i2] + sz[i3]) >> 5;   /* OT: depth / 8 */
 				if (z - 1 >= ot_max - 1)
 					continue;
 				/* Flat lighting: ambient + per-face variation + diffuse. */
@@ -553,7 +553,7 @@ void fighter_draw(const Fighter *f, DrawContext *ctx) {
 					prim += 6;
 				}
 			} else {
-				z = (uint32_t) ((sz[i0] + sz[i1] + sz[i2]) * 21) >> 8;
+				z = (uint32_t) ((sz[i0] + sz[i1] + sz[i2]) * 21) >> 9;
 				if (z - 1 >= ot_max - 1)
 					continue;
 				int dot = (int8_t) w1 * lx + (int8_t) (w1 >> 8) * ly + (int8_t) (w1 >> 16) * lz;
