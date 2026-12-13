@@ -16,6 +16,7 @@ set(VF2_SOURCES
 	src/ring.c
 	src/stage.c
 	src/panorama.c
+	src/backdrop.c
 	src/fighter_model.c
 	src/fighter_moves.c
 	src/match.c

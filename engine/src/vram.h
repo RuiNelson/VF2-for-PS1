@@ -6,8 +6,9 @@
  *   x 448-575            fighter 1's two 4 bpp texture pages
  *   x 576-639, y 0-127   the 3D stage's texture page (top half)
  *   x 640-767, y 0-127   the panorama's two texture pages (top halves)
+ *   x 768-895, y 0-239   the sprite backdrop's two texture pages
  *   x 960-1023           the debug font (PSn00bSDK's FntLoad)
- *   y 480-483, x 0-15    16-colour palettes (CLUTs), one row each
+ *   y 480-484, x 0-15    16-colour palettes (CLUTs), one row each
  */
 
 #pragma once
@@ -18,4 +19,6 @@
 #define VRAM_STAGE_CLUT_Y      482
 #define VRAM_PANORAMA_TEX_X    640
 #define VRAM_PANORAMA_CLUT_Y   483
+#define VRAM_BACKDROP_TEX_X    768
+#define VRAM_BACKDROP_CLUT_Y   484
 #define VRAM_FONT_X            960

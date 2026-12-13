@@ -7,7 +7,7 @@
  * each part of the frame costs.
  *
  * Controls (player 1):
- *   Circle    3D stage / 2D panorama
+ *   Circle    scenery: 2D panorama, 3D stage, full-screen sprite backdrop (no ring)
  *   Triangle  fight camera / orbiting camera (d-pad: turn, move in and out)
  *   Select    timings overlay on / off
  *   Cross     pause the fighters
@@ -18,6 +18,7 @@
  */
 
 #include <stdint.h>
+#include "backdrop.h"
 #include "camera.h"
 #include "fighter.h"
 #include "gfx.h"
@@ -44,6 +45,7 @@ int main(int argc, const char **argv) {
 	const int fighter_polygons = fighter_mesh_init(&quads, &triangles);
 	const int stage_polygons = stage_init(VRAM_STAGE_TEX_X, VRAM_STAGE_CLUT_Y);
 	panorama_init(VRAM_PANORAMA_TEX_X, VRAM_PANORAMA_CLUT_Y);
+	backdrop_init(VRAM_BACKDROP_TEX_X, VRAM_BACKDROP_CLUT_Y);
 
 	/* Each faces the other (a model's front is -Z). */
 	static Fighter fighters[2];
@@ -58,10 +60,14 @@ int main(int argc, const char **argv) {
 	match_init(&match);
 	stats_init(&stats);
 
-#ifdef START_IN_3D
-	int panorama = 0;
+	enum { SCENERY_PANORAMA, SCENERY_STAGE, SCENERY_SPRITES, N_SCENERIES };
+	static const char *const scenery_names[N_SCENERIES] = { "PANO", "3D", "SPRITES" };
+#if defined(START_IN_3D)
+	int scenery = SCENERY_STAGE;
+#elif defined(START_IN_SPRITES)
+	int scenery = SCENERY_SPRITES;
 #else
-	int panorama = 1;
+	int scenery = SCENERY_PANORAMA;
 #endif
 	int show_stats = 1, paused = 0;
 
@@ -69,7 +75,7 @@ int main(int argc, const char **argv) {
 		input_poll(pads);
 		if (pads[0].pressed & PAD_TRIANGLE)
 			camera.mode = camera.mode == CAMERA_FIGHT ? CAMERA_ORBIT : CAMERA_FIGHT;
-		if (pads[0].pressed & PAD_CIRCLE) panorama ^= 1;
+		if (pads[0].pressed & PAD_CIRCLE) scenery = (scenery + 1) % N_SCENERIES;
 		if (pads[0].pressed & PAD_SELECT) show_stats ^= 1;
 		if (pads[0].pressed & PAD_CROSS)  paused ^= 1;
 		camera_control(&camera, &pads[0], paused);
@@ -79,9 +85,9 @@ int main(int argc, const char **argv) {
 
 		/* The scene. */
 		stats_mark(&stats, MARK_START);
-		const int ring_drawn = ring_draw(ctx);
+		const int ring_drawn = scenery != SCENERY_SPRITES ? ring_draw(ctx) : 0;
 		stats_mark(&stats, MARK_RING);
-		int scenery_drawn = stage_draw(ctx, panorama);
+		int scenery_drawn = scenery != SCENERY_SPRITES ? stage_draw(ctx, scenery == SCENERY_PANORAMA) : 0;
 		stats_mark(&stats, MARK_STAGE);
 		for (int i = 0; i < 2; i++) {
 			if (!paused)
@@ -93,19 +99,24 @@ int main(int argc, const char **argv) {
 		/* The rules, the HUD, and what's behind everything. */
 		match_update(&match, fighters, paused);
 		hud_draw(ctx, &match);
-		const int horizon = camera_horizon(ctx);
-		if (panorama)
-			scenery_drawn += panorama_draw(ctx, camera_yaw(&camera), camera.x, horizon);
-		/* Haze below the horizon: down to the arena wall (3D), or to the ground
-		 * beyond the ring (panorama). */
-		stage_sky(ctx, horizon, panorama ? 64 : 40);
+		if (scenery == SCENERY_SPRITES) {
+			/* The backdrop covers the whole screen: nothing else behind the fighters. */
+			scenery_drawn += backdrop_draw(ctx, camera.x);
+		} else {
+			const int horizon = camera_horizon(ctx);
+			if (scenery == SCENERY_PANORAMA)
+				scenery_drawn += panorama_draw(ctx, camera_yaw(&camera), camera.x, horizon);
+			/* Haze below the horizon: down to the arena wall (3D), or to the
+			 * ground beyond the ring (panorama). */
+			stage_sky(ctx, horizon, scenery == SCENERY_PANORAMA ? 64 : 40);
+		}
 
 		if (show_stats) {
 			const StatsScene scene = {
 				.fighter_polygons = fighter_polygons,
 				.scenery_drawn    = scenery_drawn + ring_drawn,
-				.scenery_polygons = stage_polygons + RING_POLYGONS,
-				.scenery          = panorama ? "PANO" : "3D",
+				.scenery_polygons = scenery == SCENERY_SPRITES ? 2 : stage_polygons + RING_POLYGONS,
+				.scenery          = scenery_names[scenery],
 				.camera           = camera.mode == CAMERA_ORBIT ? "ORBIT" : "FIGHT",
 			};
 			stats_draw(&stats, ctx, &scene);
