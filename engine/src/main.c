@@ -2,14 +2,18 @@
  * VF2-for-PS1: polygon-budget benchmark.
  *
  * Two original stand-in fighters (fighter.c), each with the arcade fighters'
- * near-detail polygon count, on a flat-shaded ring, at 320x240. The screen
+ * near-detail polygon count and share of textured polygons, on a flat-shaded ring, at 320x240. The screen
  * shows what the frame costs: polygons drawn, frame rate, and how far into the
  * frame (in scanlines, 263 per NTSC frame) the CPU and the GPU finish.
  *
  * The fighters play their own keyframed moves (fighter.c) in a loop.
  *
- * Player 1: d-pad left/right orbits the camera, up/down zooms, Cross pauses
- * the animation.
+ * The camera is a side-on fighting-game view that follows the fighters; a
+ * fighting-game HUD (energy bars, clock, rounds) is drawn over it.
+ *
+ * Player 1: Triangle switches to an orbiting camera (benchmark / debug: d-pad
+ * left/right orbits, up/down zooms), Select shows or hides the timings, Cross
+ * pauses the fighters.
  */
 
 #include <stdint.h>
@@ -147,6 +151,53 @@ static int ring_draw(DrawContext *ctx) {
 	return drawn;
 }
 
+/* ---- HUD: an original design (energy bars, clock, rounds) ---------------- */
+
+/* A plain rectangle (TILE), opaque or half see-through, sorted into ot[slot]. */
+static uint32_t *hud_rect(uint32_t *prim, uint32_t *ot, int x, int y, int w, int h,
+	int r, int g, int b, int translucent) {
+	prim[0] = (3u << 24) | (ot[0] & 0x00ffffff);
+	prim[1] = (translucent ? 0x62000000u : 0x60000000u) | (uint32_t) r | (uint32_t) g << 8 | (uint32_t) b << 16;
+	prim[2] = (uint32_t) (y & 0xffff) << 16 | (uint32_t) (x & 0xffff);
+	prim[3] = (uint32_t) h << 16 | (uint32_t) w;
+	ot[0] = (uint32_t) prim & 0x00ffffff;
+	return prim + 4;
+}
+
+/* A seven-segment digit, 14 x 24 pixels. */
+static uint32_t *hud_digit(uint32_t *prim, uint32_t *ot, int x, int y, int d, int r, int g, int b) {
+	static const uint8_t seg[10] = { 0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f };
+	const int w = 14, h = 24, t = 3, m = h / 2;
+	uint8_t s = seg[d % 10];
+	if (s & 0x01) prim = hud_rect(prim, ot, x, y, w, t, r, g, b, 0);               /* a: top */
+	if (s & 0x02) prim = hud_rect(prim, ot, x + w - t, y, t, m, r, g, b, 0);       /* b */
+	if (s & 0x04) prim = hud_rect(prim, ot, x + w - t, y + m, t, h - m, r, g, b, 0); /* c */
+	if (s & 0x08) prim = hud_rect(prim, ot, x, y + h - t, w, t, r, g, b, 0);       /* d: bottom */
+	if (s & 0x10) prim = hud_rect(prim, ot, x, y + m, t, h - m, r, g, b, 0);       /* e */
+	if (s & 0x20) prim = hud_rect(prim, ot, x, y, t, m, r, g, b, 0);               /* f */
+	if (s & 0x40) prim = hud_rect(prim, ot, x, y + m - 1, w, t, r, g, b, 0);       /* g: middle */
+	return prim;
+}
+
+#define ENERGY_MAX 200
+#define BAR_W      124
+
+/* One side's energy bar; it drains from the centre outwards, as is usual. */
+static uint32_t *hud_bar(uint32_t *prim, uint32_t *ot, int left, int energy) {
+	int x = left ? 12 : SCREEN_W - 12 - BAR_W, y = 14;
+	int fill = BAR_W * energy / ENERGY_MAX;
+	int fx = left ? x + BAR_W - fill : x;
+	/* Primitives in one OT slot are drawn last-added first: fill, then frame. */
+	if (fill > 0) {
+		int low = energy < ENERGY_MAX / 4;
+		prim = hud_rect(prim, ot, fx, y + 2, fill, 3, low ? 255 : 255, low ? 120 : 236, low ? 90 : 150, 0);
+		prim = hud_rect(prim, ot, fx, y, fill, 10, low ? 220 : 240, low ? 40 : 170, low ? 30 : 20, 0);
+	}
+	prim = hud_rect(prim, ot, x - 2, y - 2, BAR_W + 4, 14, 230, 230, 230, 0);
+	prim = hud_rect(prim, ot, x - 1, y - 1, BAR_W + 2, 12, 20, 20, 28, 0);
+	return prim;
+}
+
 int main(int argc, const char **argv) {
 	(void) argc;
 	(void) argv;
@@ -158,13 +209,20 @@ int main(int argc, const char **argv) {
 	int quads, tris;
 	int per_fighter = fighter_mesh_init(&quads, &tris);
 
+	/* Each faces the other: the model's front is -Z. */
 	static Fighter fighters[2];
-	fighter_init(&fighters[0], -800,  1024, 210, 75, 60, 0);
-	fighter_init(&fighters[1],  800, -1024, 60, 110, 215, 8);
+	fighter_init(&fighters[0], -800, -1024, 210, 75, 60, 0, 320, 480);
+	fighter_init(&fighters[1],  800,  1024, 60, 110, 215, 8, 448, 481);
 
-	SVECTOR cam_rot  = { 180, 300, 0, 0 };
-	int     cam_dist = 4300;
-	int     paused = 0, cross_was = 0;
+	/* Cameras: the fight's side view (following the fighters), or an orbit. */
+	int orbit = 0, show_stats = 1, paused = 0;
+	uint16_t btn_was = 0;
+	int orbit_angle = 300, orbit_dist = 4300;
+	int cam_x = 0, cam_dist = 4400;
+
+	/* Round state. */
+	int round = 1, round_frames = 0, clock = 99 * 60, wins[2] = { 0, 0 };
+	int hits_at_start[2] = { 0, 0 };
 
 	/* Frame-rate and timing statistics. */
 	int fps = 0, frames_this_second = 0, last_second = VSync(-1);
@@ -173,17 +231,20 @@ int main(int argc, const char **argv) {
 
 	for (;;) {
 		Frame *f = &frames[cur];
-		uint16_t btn = pad_buttons(0);
+		uint16_t btn = pad_buttons(0), pressed = btn & ~btn_was;
+		btn_was = btn;
 
-		if (btn & PAD_LEFT)  cam_rot.vy -= 24;
-		if (btn & PAD_RIGHT) cam_rot.vy += 24;
-		if ((btn & PAD_UP)   && cam_dist > 1800) cam_dist -= 40;
-		if ((btn & PAD_DOWN) && cam_dist < 8000) cam_dist += 40;
-		if ((btn & PAD_CROSS) && !cross_was)
-			paused ^= 1;
-		cross_was = btn & PAD_CROSS;
-		if (!paused)
-			cam_rot.vy += 2;
+		if (pressed & PAD_TRIANGLE) orbit ^= 1;
+		if (pressed & PAD_SELECT)   show_stats ^= 1;
+		if (pressed & PAD_CROSS)    paused ^= 1;
+		if (orbit) {
+			if (btn & PAD_LEFT)  orbit_angle -= 24;
+			if (btn & PAD_RIGHT) orbit_angle += 24;
+			if ((btn & PAD_UP)   && orbit_dist > 1800) orbit_dist -= 40;
+			if ((btn & PAD_DOWN) && orbit_dist < 8000) orbit_dist += 40;
+			if (!paused)
+				orbit_angle += 2;
+		}
 
 		ClearOTagR(f->ot, OT_LENGTH);
 
@@ -194,10 +255,34 @@ int main(int argc, const char **argv) {
 			.prim_end  = (uint32_t *) (f->prims + PRIM_BYTES),
 			.light     = { -2365, -2365, -2365, 0 },   /* from above, front left */
 		};
-		RotMatrix(&cam_rot, &ctx.camera);
-		ctx.camera.t[0] = 0;
-		ctx.camera.t[1] = 520;
-		ctx.camera.t[2] = cam_dist;
+
+		/* The camera looks at a target from a distance: T = R * -target + (0, 0, dist). */
+		VECTOR  target;
+		SVECTOR rot;
+		int     dist;
+		if (orbit) {
+			target = (VECTOR) { 0, -900, 0 };
+			rot    = (SVECTOR) { 180, (int16_t) orbit_angle, 0, 0 };
+			dist   = orbit_dist;
+			gte_SetGeomScreen(300);
+		} else {
+			/* Side-on, a little above, centred between the fighters and backing
+			 * off as they part; eased so it doesn't jerk. */
+			int mid = (fighters[0].pos.vx + fighters[1].pos.vx) / 2;
+			int gap = fighters[1].pos.vx - fighters[0].pos.vx;
+			if (gap < 0) gap = -gap;
+			int want = 3300 + gap * 70 / 100;
+			cam_x    += (mid - cam_x) / 8;
+			cam_dist += (want - cam_dist) / 16;
+			target = (VECTOR) { cam_x, -930, 0 };
+			rot    = (SVECTOR) { 90, 0, 0, 0 };
+			dist   = cam_dist;
+			gte_SetGeomScreen(380);
+		}
+		RotMatrix(&rot, &ctx.camera);
+		for (int i = 0; i < 3; i++)
+			ctx.camera.t[i] = -((ctx.camera.m[i][0] * target.vx + ctx.camera.m[i][1] * target.vy +
+				ctx.camera.m[i][2] * target.vz) >> 12) + (i == 2 ? dist : 0);
 
 		t_start = VSync(1);
 		ring_polys = ring_draw(&ctx);
@@ -211,17 +296,65 @@ int main(int argc, const char **argv) {
 		fighter_draw(&fighters[1], &ctx);
 		t_b = cpu_lines = VSync(1);
 
-		/* Debug text, from the last frame's measurements, sorted in front of
-		 * the scene (FntFlush would wait for the GPU to finish first). */
+		/* Round: the clock runs down; a round ends at 0 or when an energy bar
+		 * empties, and the one with more energy left wins it. */
+		int energy[2];
+		for (int i = 0; i < 2; i++) {
+			energy[i] = ENERGY_MAX - (fighters[i].hits - hits_at_start[i]) * 22;
+			if (energy[i] < 0)
+				energy[i] = 0;
+		}
+		if (!paused) {
+			round_frames++;
+			if (clock > 0)
+				clock--;
+			if (clock == 0 || energy[0] == 0 || energy[1] == 0) {
+				int winner = energy[0] >= energy[1] ? 0 : 1;
+				if (++wins[winner] > 2)
+					wins[0] = wins[1] = 0;
+				round++;
+				round_frames = 0;
+				clock = 99 * 60;
+				hits_at_start[0] = fighters[0].hits;
+				hits_at_start[1] = fighters[1].hits;
+			}
+		}
+
+		/* HUD, in front of everything (OT slot 0). */
+		uint32_t *prim = ctx.next_prim;
+		prim = hud_bar(prim, f->ot, 1, energy[0]);
+		prim = hud_bar(prim, f->ot, 0, energy[1]);
+		int secs = (clock + 59) / 60;
+		prim = hud_digit(prim, f->ot, SCREEN_W / 2 - 16, 8, secs / 10, 255, 240, 200);
+		prim = hud_digit(prim, f->ot, SCREEN_W / 2 + 2, 8, secs % 10, 255, 240, 200);
+		prim = hud_rect(prim, f->ot, SCREEN_W / 2 - 21, 5, 42, 30, 10, 10, 20, 1);
+		for (int i = 0; i < 2; i++)   /* rounds won: two lamps a side */
+			for (int k = 0; k < 2; k++) {
+				int x = i == 0 ? 12 + BAR_W - 12 - k * 12 : SCREEN_W - 12 - BAR_W + 4 + k * 12;
+				int lit = wins[i] > k;
+				prim = hud_rect(prim, f->ot, x, 29, 8, 6, lit ? 255 : 60, lit ? 210 : 60, lit ? 60 : 70, 0);
+			}
+		ctx.next_prim = prim;
+
 		static char text[256];
-		sprintf(text,
-			"BUDGET 2X%d (%dQ+%dT)\n"
-			"DRAWN %d + RING %d   FPS %d\n"
-			"CPU %d  GPU DONE %d / %d LINES\n"
-			"RING %d  F1 %d  F2 %d",
-			per_fighter, quads, tris, drawn, ring_polys, fps,
-			cpu_lines, gpu_lines, FRAME_LINES, t_ring - t_start, t_a - t_ring, t_b - t_a);
-		ctx.next_prim = (uint32_t *) FntSort(&f->ot[0], ctx.next_prim, 8, 8, text);
+		ctx.next_prim = (uint32_t *) FntSort(&f->ot[0], ctx.next_prim, 12, 29, "P1");
+		ctx.next_prim = (uint32_t *) FntSort(&f->ot[0], ctx.next_prim, SCREEN_W - 28, 29, "P2");
+		if (round_frames < 90) {
+			sprintf(text, "ROUND %d", round);
+			ctx.next_prim = (uint32_t *) FntSort(&f->ot[0], ctx.next_prim, SCREEN_W / 2 - 28, 96, text);
+		}
+
+		/* Timings, from the last frame's measurements (FntSort: FntFlush would
+		 * wait for the GPU to finish first). */
+		if (show_stats) {
+			sprintf(text,
+				"2X%d POLYS %s  FPS %d\n"
+				"CPU %d (RING %d F1 %d F2 %d)\n"
+				"GPU DONE %d / %d LINES",
+				per_fighter, orbit ? "ORBIT" : "FIGHT", fps,
+				cpu_lines, t_ring - t_start, t_a - t_ring, t_b - t_a, gpu_lines, FRAME_LINES);
+			ctx.next_prim = (uint32_t *) FntSort(&f->ot[0], ctx.next_prim, 8, SCREEN_H - 30, text);
+		}
 
 		DrawSync(0);
 		gpu_lines = VSync(1);
@@ -230,6 +363,8 @@ int main(int argc, const char **argv) {
 		PutDrawEnv(&f->draw);
 		DrawOTag(&f->ot[OT_LENGTH - 1]);
 		drawn = ctx.drawn;
+		(void) drawn;
+		(void) ring_polys;
 
 		frames_this_second++;
 		int now = VSync(-1);
@@ -238,7 +373,6 @@ int main(int argc, const char **argv) {
 			frames_this_second = 0;
 			last_second = now;
 		}
-
 
 		cur ^= 1;
 	}

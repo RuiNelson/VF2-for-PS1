@@ -25,35 +25,41 @@ enum {
 
 /* Units: millimetres; Y down (negative is up), as on the PS1's screen. */
 static const PartDef parts[FIGHTER_PARTS] = {
-	[P_HIPS]   = { -1,     0,    0,  0,   150, 130, 140,  10,  8, 16, 11 },
-	[P_WAIST]  = { P_HIPS,  0,    0,  0,  -170, 125, 115,   0,  6, 16, 11 },
-	[P_CHEST]  = { P_WAIST, 0, -170,  0,  -310, 120, 165,  25, 12, 16, 10 },
-	[P_HEAD]   = { P_CHEST, 0, -350,  0,  -240,  45,  35,  70, 12, 14, 16 },
-	[P_RUARM]  = { P_CHEST, -205, -275, 0, 290,  55,  45,   8,  7, 16, 16 },
-	[P_RFARM]  = { P_RUARM, 0,  290,  0,   260,  45,  34,   6,  7, 16, 16 },
-	[P_RHAND]  = { P_RFARM, 0,  260,  0,   160,  38,  30,  12,  5, 16,  9 },
-	[P_LUARM]  = { P_CHEST, 205, -275, 0,  290,  55,  45,   8,  7, 16, 16 },
-	[P_LFARM]  = { P_LUARM, 0,  290,  0,   260,  45,  34,   6,  7, 16, 16 },
-	[P_LHAND]  = { P_LFARM, 0,  260,  0,   160,  38,  30,  12,  5, 16,  9 },
-	[P_RTHIGH] = { P_HIPS, -85, 130,  0,   420,  85,  60,  10,  8, 16, 16 },
-	[P_RSHIN]  = { P_RTHIGH, 0, 420,  0,   420,  58,  40,  12,  8, 16, 16 },
-	[P_RFOOT]  = { P_RSHIN,  0, 420,  0,   240,  45,  35,   5,  6, 16, 10 },
-	[P_LTHIGH] = { P_HIPS,  85, 130,  0,   420,  85,  60,  10,  8, 16, 16 },
-	[P_LSHIN]  = { P_LTHIGH, 0, 420,  0,   420,  58,  40,  12,  8, 16, 16 },
-	[P_LFOOT]  = { P_LSHIN,  0, 420,  0,   240,  45,  35,   5,  6, 16, 10 },
+	/*            parent   ox    oy  oz  length  r0   r1 bulge rings sx  sz */
+	[P_HIPS]   = { -1,      0,    0,  0,   160, 150, 160,  10,  8, 16, 11 },
+	[P_WAIST]  = { P_HIPS,  0,    0,  0,  -180, 140, 135,   0,  6, 16, 11 },
+	[P_CHEST]  = { P_WAIST, 0, -180,  0,  -320, 135, 195,  25, 12, 16, 10 },
+	[P_HEAD]   = { P_CHEST, 0, -330,  0,  -250,  55,  40,  75, 12, 14, 16 },
+	[P_RUARM]  = { P_CHEST, -235, -285, 0, 300,  72,  58,   8,  7, 16, 16 },
+	[P_RFARM]  = { P_RUARM, 0,  300,  0,   270,  58,  46,   6,  7, 16, 16 },
+	[P_RHAND]  = { P_RFARM, 0,  270,  0,   170,  46,  36,  14,  5, 16,  9 },
+	[P_LUARM]  = { P_CHEST, 235, -285, 0,  300,  72,  58,   8,  7, 16, 16 },
+	[P_LFARM]  = { P_LUARM, 0,  300,  0,   270,  58,  46,   6,  7, 16, 16 },
+	[P_LHAND]  = { P_LFARM, 0,  270,  0,   170,  46,  36,  14,  5, 16,  9 },
+	[P_RTHIGH] = { P_HIPS, -95, 140,  0,   440, 105,  72,  10,  8, 16, 16 },
+	[P_RSHIN]  = { P_RTHIGH, 0, 440,  0,   440,  70,  50,  12,  8, 16, 16 },
+	[P_RFOOT]  = { P_RSHIN,  0, 440,  0,   250,  52,  40,   5,  6, 16, 10 },
+	[P_LTHIGH] = { P_HIPS,  95, 140,  0,   440, 105,  72,  10,  8, 16, 16 },
+	[P_LSHIN]  = { P_LTHIGH, 0, 440,  0,   440,  70,  50,  12,  8, 16, 16 },
+	[P_LFOOT]  = { P_LSHIN,  0, 440,  0,   250,  52,  40,   5,  6, 16, 10 },
 };
+
+/* Root (hips) height when standing: the legs' length plus the feet. */
+#define STAND_Y (-1060)
 
 #define MAX_VERTS 1200
 #define MAX_FACES 1300
 #define MAX_PART_VERTS 128
 
 /*
- * A face packed into two words, so the per-face loop makes two loads:
+ * A face packed into words, so the per-face loop makes few loads:
  *   w0: vertex indices within the part (8 bits each; the 4th unused by triangles)
- *   w1: normal x, y, z (signed 8 bits, 127 = 1.0), then bit 24 quad, bits 28-31 shade
+ *   w1: normal x, y, z (signed 8 bits, 127 = 1.0), bit 24 quad, bit 25 texture
+ *       page, bit 26 textured, bits 28-31 shade
+ *   w2: texture coordinates of corners 0 and 1 (u, v bytes), w3: corners 2 and 3
  */
 typedef struct {
-	uint32_t w0, w1;
+	uint32_t w0, w1, w2, w3;
 } Face;
 
 static SVECTOR verts[MAX_VERTS];
@@ -65,7 +71,7 @@ static int     n_verts, n_faces;
 #define SCRATCH_SXY ((uint32_t *) 0x1f800000)
 #define SCRATCH_SZ  ((uint16_t *) (0x1f800000 + 4 * MAX_PART_VERTS))
 
-static void add_face(int base, int a, int b, int c, int d, int quad) {
+static void add_face(int base, int a, int b, int c, int d, int quad, int page, const uint16_t *uv) {
 	const SVECTOR *va = &verts[a], *vb = &verts[b], *vc = &verts[c];
 	int ux = vb->vx - va->vx, uy = vb->vy - va->vy, uz = vb->vz - va->vz;
 	int wx = vc->vx - va->vx, wy = vc->vy - va->vy, wz = vc->vz - va->vz;
@@ -85,6 +91,22 @@ static void add_face(int base, int a, int b, int c, int d, int quad) {
 		(uint32_t) (c - base) << 16 | (uint32_t) (quad ? d - base : 0) << 24;
 	f->w1 = (uint32_t) (nx & 0xff) | (uint32_t) (ny & 0xff) << 8 | (uint32_t) (nz & 0xff) << 16 |
 		(quad ? 1u << 24 : 0) | (uint32_t) (n_faces * 7 % 16) << 28;
+	if (uv) {
+		f->w1 |= (uint32_t) page << 25 | 1u << 26;
+		f->w2 = uv[0] | (uint32_t) uv[1] << 16;
+		f->w3 = uv[2] | (uint32_t) uv[3] << 16;
+	} else {
+		f->w2 = f->w3 = 0;
+	}
+}
+
+/* Each part's texture: a 128 x 64 cell, 8 to a 256 x 256 page (parts 0-7 on the
+ * first page, 8-15 on the second). Around the tube, 16 texels a side. */
+static inline uint16_t part_uv(int p, int s, int r, int rings) {
+	int cell = p & 7;
+	int u = (cell & 1) * 128 + (s == SIDES ? 127 : s * 16);
+	int v = (cell >> 1) * 64 + r * 63 / rings;
+	return (uint16_t) (u | v << 8);
 }
 
 int fighter_mesh_init(int *quads, int *triangles) {
@@ -124,10 +146,12 @@ int fighter_mesh_init(int *quads, int *triangles) {
 				int s1 = (s + 1) % SIDES;
 				int a = base + r * SIDES + s,       b = base + r * SIDES + s1;
 				int c = base + (r + 1) * SIDES + s, e = base + (r + 1) * SIDES + s1;
+				uint16_t ua = part_uv(p, s, r, d->rings), ub = part_uv(p, s + 1, r, d->rings);
+				uint16_t uc = part_uv(p, s, r + 1, d->rings), ue = part_uv(p, s + 1, r + 1, d->rings);
 				if (flip)
-					add_face(base, b, a, e, c, 1);
+					add_face(base, b, a, e, c, 1, p >> 3, (const uint16_t[]) { ub, ua, ue, uc });
 				else
-					add_face(base, a, b, c, e, 1);
+					add_face(base, a, b, c, e, 1, p >> 3, (const uint16_t[]) { ua, ub, uc, ue });
 				q++;
 			}
 		}
@@ -136,11 +160,11 @@ int fighter_mesh_init(int *quads, int *triangles) {
 			int a0 = base + s, b0 = base + s1;
 			int a1 = base + d->rings * SIDES + s, b1 = base + d->rings * SIDES + s1;
 			if (flip) {
-				add_face(base, cap0, a0, b0, 0, 0);
-				add_face(base, cap1, b1, a1, 0, 0);
+				add_face(base, cap0, a0, b0, 0, 0, 0, NULL);
+				add_face(base, cap1, b1, a1, 0, 0, 0, NULL);
 			} else {
-				add_face(base, cap0, b0, a0, 0, 0);
-				add_face(base, cap1, a1, b1, 0, 0);
+				add_face(base, cap0, b0, a0, 0, 0, 0, NULL);
+				add_face(base, cap1, a1, b1, 0, 0, 0, NULL);
 			}
 			t += 2;
 		}
@@ -270,18 +294,99 @@ static void pose_joints(int pose, SVECTOR *j, int *root_dy) {
 	*root_dy = p->root_dy;
 }
 
-void fighter_init(Fighter *f, int x, int facing, int r, int g, int b, int script_offset) {
-	f->pos        = (VECTOR) { x, -930, 0 };
+/* ---- Textures: generated, original patterns ------------------------------- */
+
+static inline uint16_t bgr15(int r, int g, int b) {
+	r = r > 255 ? 255 : r; g = g > 255 ? 255 : g; b = b > 255 ? 255 : b;
+	uint16_t c = (uint16_t) ((r >> 3) | (g >> 3) << 5 | (b >> 3) << 10);
+	return c ? c : 0x0421;   /* 0 would be a transparent texel */
+}
+
+/* A small hash for texel noise. */
+static inline int noise(int x, int y) {
+	uint32_t h = (uint32_t) (x * 374761393 + y * 668265263);
+	h = (h ^ (h >> 13)) * 1274126177u;
+	return (int) (h >> 28);
+}
+
+/* Palette: 1-7 cloth (the fighter's colour, dark to light), 8-11 skin,
+ * 12-13 belt, 14-15 boots. */
+static int texel(int part, int x, int y) {
+	int cx = x & 127, cy = y & 63;
+	switch (part) {
+	case P_HEAD: case P_RHAND: case P_LHAND:
+		return 8 + (cy * 3 >> 6) + (noise(x, y) > 13);
+	case P_RFOOT: case P_LFOOT:
+		return (cy & 7) == 3 && (cx & 15) > 4 && (cx & 15) < 12 ? 13 : 14 + ((noise(x, y) & 3) == 0);
+	default: {
+		/* Woven cloth: a fine weave, folds across, a seam down one side. */
+		int weave = ((x >> 1) ^ (y >> 1)) & 1;
+		int fold  = ((cy * 5 + (cx >> 4) * 11) >> 4) & 3;
+		int t = 2 + fold + weave + (noise(x, y) > 12);
+		if (cx < 2 || cx > 125)
+			t = 1;
+		if (part == P_HIPS && cy >= 18 && cy < 34)
+			t = 12 + ((cx >> 3) & 1);   /* belt */
+		return t > 7 ? 7 : t;
+	}
+	}
+}
+
+static void upload_textures(Fighter *f, int r, int g, int b, int vram_x, int clut_y) {
+	static uint32_t page[256 * 256 / 8];   /* 4 bits a texel */
+	uint16_t clut[16];
+
+	clut[0] = bgr15(8, 8, 8);
+	for (int i = 1; i < 8; i++) {
+		int k = 70 + i * 26;   /* 96 .. 252: dark to light, as a percentage of 256 */
+		clut[i] = bgr15(r * k >> 8, g * k >> 8, b * k >> 8);
+	}
+	clut[8]  = bgr15(150, 112, 88);  clut[9]  = bgr15(178, 136, 108);
+	clut[10] = bgr15(200, 160, 128); clut[11] = bgr15(222, 184, 150);
+	clut[12] = bgr15(40, 36, 30);    clut[13] = bgr15(200, 170, 60);
+	clut[14] = bgr15(45, 42, 48);    clut[15] = bgr15(70, 66, 74);
+
+	RECT cr = { 0, (int16_t) clut_y, 16, 1 };
+	LoadImage(&cr, (const uint32_t *) clut);
+	DrawSync(0);
+
+	for (int pg = 0; pg < 2; pg++) {
+		for (int y = 0; y < 256; y++) {
+			for (int x = 0; x < 256; x += 8) {
+				uint32_t w = 0;
+				for (int k = 0; k < 8; k++) {
+					int part = pg * 8 + ((y >> 6) << 1) + ((x + k) >> 7);
+					w |= (uint32_t) texel(part, x + k, y) << (4 * k);
+				}
+				page[(y * 256 + x) / 8] = w;
+			}
+		}
+		RECT pr = { (int16_t) (vram_x + 64 * pg), 0, 64, 256 };
+		LoadImage(&pr, page);
+		DrawSync(0);
+		f->tpage[pg] = (uint16_t) getTPage(0, 0, vram_x + 64 * pg, 0);
+	}
+	f->clut = (uint16_t) getClut(0, clut_y);
+}
+
+void fighter_init(Fighter *f, int x, int facing, int r, int g, int b, int script_offset,
+	int vram_x, int clut_y) {
+	f->pos        = (VECTOR) { x, STAND_Y, 0 };
 	f->facing     = (SVECTOR) { 0, (int16_t) facing, 0, 0 };
 	f->script_pos = script_offset;
 	f->move       = script[script_offset];
 	f->key        = 0;
 	f->key_time   = 0;
 	f->clock      = script_offset * 37;
+	f->hits       = 0;
 
 	/* Brightness 0-255 to the GPU's colour word for a flat polygon. */
-	for (int l = 0; l < 256; l++)
+	for (int l = 0; l < 256; l++) {
 		f->ramp[l] = (uint32_t) (r * l >> 8) | (uint32_t) (g * l >> 8) << 8 | (uint32_t) (b * l >> 8) << 16;
+		int m = l * 150 >> 8;   /* 128 = the texture's own colours */
+		f->tex_ramp[l] = (uint32_t) m | (uint32_t) m << 8 | (uint32_t) m << 16;
+	}
+	upload_textures(f, r, g, b, vram_x, clut_y);
 }
 
 /* Plays the current move: eases from the previous key's pose to this key's,
@@ -311,7 +416,7 @@ void fighter_update(Fighter *f, const Fighter *opponent) {
 	f->joint[P_CHEST].vx += (int16_t) (c * 40 / 4096);
 	f->joint[P_RUARM].vx += (int16_t) (s * 50 / 4096);
 	f->joint[P_LUARM].vx += (int16_t) (c * 50 / 4096);
-	f->pos.vy = -930 + dy + s * 14 / 4096;
+	f->pos.vy = STAND_Y + dy + s * 14 / 4096;
 
 	/* Step towards (or away from) the opponent, staying apart and in the ring. */
 	int dir = opponent->pos.vx > f->pos.vx ? 1 : -1;
@@ -329,6 +434,8 @@ void fighter_update(Fighter *f, const Fighter *opponent) {
 			f->key = 0;
 			f->script_pos = (f->script_pos + 1) % (int) sizeof(script);
 			f->move = script[f->script_pos];
+			if (f->move == M_HURT)
+				f->hits++;
 		}
 	}
 }
@@ -358,9 +465,11 @@ static void transform_part(int p) {
 
 void fighter_draw(const Fighter *f, DrawContext *ctx) {
 	MATRIX world[FIGHTER_PARTS];
-	uint32_t *ot = ctx->ot, *prim = ctx->next_prim, *end = ctx->prim_end - 8;
+	uint32_t *ot = ctx->ot, *prim = ctx->next_prim, *end = ctx->prim_end - 12;
 	const uint32_t ot_max = (uint32_t) ctx->ot_length;
-	const uint32_t *ramp = f->ramp;
+	const uint32_t *ramp = f->ramp, *tex_ramp = f->tex_ramp;
+	const uint32_t clut = (uint32_t) f->clut << 16;
+	const uint32_t tpage[2] = { (uint32_t) f->tpage[0] << 16, (uint32_t) f->tpage[1] << 16 };
 	const uint32_t *sxy = SCRATCH_SXY;
 	const uint16_t *sz  = SCRATCH_SZ;
 	int drawn = 0;
@@ -425,11 +534,24 @@ void fighter_draw(const Fighter *f, DrawContext *ctx) {
 				/* Flat lighting: ambient + per-face variation + diffuse. */
 				int dot = (int8_t) w1 * lx + (int8_t) (w1 >> 8) * ly + (int8_t) (w1 >> 16) * lz;
 				int lum = 70 + (int) (w1 >> 28) + (dot > 0 ? dot >> 8 : 0);
-				prim[0] = (5u << 24) | (ot[z] & 0x00ffffff);
-				prim[1] = 0x28000000u | ramp[lum];
-				prim[2] = a; prim[3] = b; prim[4] = c; prim[5] = sxy[i3];
-				ot[z] = (uint32_t) prim & 0x00ffffff;
-				prim += 6;
+				if (w1 & (1u << 26)) {
+					/* Textured, lit by modulating the texture: POLY_FT4. */
+					const uint32_t w2 = fc->w2, w3 = fc->w3;
+					prim[0] = (9u << 24) | (ot[z] & 0x00ffffff);
+					prim[1] = 0x2c000000u | tex_ramp[lum];
+					prim[2] = a; prim[3] = (w2 & 0xffff) | clut;
+					prim[4] = b; prim[5] = (w2 >> 16) | tpage[(w1 >> 25) & 1];
+					prim[6] = c; prim[7] = w3 & 0xffff;
+					prim[8] = sxy[i3]; prim[9] = w3 >> 16;
+					ot[z] = (uint32_t) prim & 0x00ffffff;
+					prim += 10;
+				} else {
+					prim[0] = (5u << 24) | (ot[z] & 0x00ffffff);
+					prim[1] = 0x28000000u | ramp[lum];
+					prim[2] = a; prim[3] = b; prim[4] = c; prim[5] = sxy[i3];
+					ot[z] = (uint32_t) prim & 0x00ffffff;
+					prim += 6;
+				}
 			} else {
 				z = (uint32_t) ((sz[i0] + sz[i1] + sz[i2]) * 21) >> 8;
 				if (z - 1 >= ot_max - 1)
