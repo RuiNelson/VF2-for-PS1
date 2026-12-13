@@ -17,7 +17,7 @@ PlayStation 1: 1 player vs computer and 2 players (PvP).
 | `tools/bgm/` | BGM render (SCSP) to WAV → CD-DA tracks |
 | `docs/` | The game's behaviour, documented from the arcade code (frame data, states, AI) |
 | `extern/vf2-recomp/` | Submodule: fork of vf2-recomp, used as a reference and extraction lab |
-| `extern/PSn00bSDK/` | Submodule: PSn00bSDK v0.24 |
+| `extern/PSn00bSDK/` | Submodule: PSn00bSDK (master after v0.24, which has fixes for current compilers) |
 
 ## Setting up (macOS)
 
@@ -25,14 +25,43 @@ PlayStation 1: 1 player vs computer and 2 players (PvP).
 git submodule update --init --recursive
 ```
 
-You need:
+You need CMake ≥ 3.21, Ninja, Homebrew's `gmp`, `mpfr` and `libmpc`, and an emulator (DuckStation with a BIOS,
+or pcsx-redux). There is no prebuilt MIPS toolchain for macOS, so it is built from source. Tested on Apple
+silicon with binutils 2.45 and GCC 15.2.0, installed under `~/.local` (no `sudo`):
 
-- CMake ≥ 3.21 and Ninja;
-- the `mipsel-none-elf` GCC toolchain;
-- PSn00bSDK installed (it provides `elf2x` and `mkpsxiso`), with `PSN00BSDK_LIBS` pointing to `lib/libpsn00b`;
-- an emulator with a debugger: pcsx-redux or DuckStation.
+```bash
+# binutils (the bundled zlib does not build against the current macOS SDK: use the system one)
+../binutils-2.45/configure --prefix=$HOME/.local/mipsel-none-elf --target=mipsel-none-elf \
+  --disable-docs --disable-nls --disable-werror --with-float=soft \
+  --disable-gdb --disable-gdbserver --disable-sim --with-system-zlib
+make -j10 && make install-strip
 
-See `extern/PSn00bSDK/doc/installation.md` and `doc/toolchain.md`.
+# GCC (C and C++ only, freestanding)
+../gcc-15.2.0/configure --prefix=$HOME/.local/mipsel-none-elf --target=mipsel-none-elf \
+  --disable-docs --disable-nls --disable-werror --disable-libada --disable-libssp \
+  --disable-libquadmath --disable-threads --disable-libgomp --disable-libstdcxx-pch \
+  --disable-hosted-libstdcxx --enable-languages=c,c++ --without-isl --without-headers \
+  --with-float=soft --with-gnu-as --with-gnu-ld --with-system-zlib \
+  --with-gmp=$(brew --prefix gmp) --with-mpfr=$(brew --prefix mpfr) --with-mpc=$(brew --prefix libmpc)
+make -j10 && make install-strip
+```
+
+Then PSn00bSDK, from the submodule. GCC 15 defaults to C23, which libpsn00b does not build with, so force
+gnu17:
+
+```bash
+export PATH=$HOME/.local/mipsel-none-elf/bin:$PATH
+CFLAGS=-std=gnu17 cmake -S extern/PSn00bSDK -B /tmp/psn00b-build -G Ninja \
+  --install-prefix $HOME/.local/psn00bsdk -DPSN00BSDK_TARGET=mipsel-none-elf
+cmake --build /tmp/psn00b-build && cmake --install /tmp/psn00b-build
+```
+
+Add to your shell profile:
+
+```bash
+export PATH=$HOME/.local/mipsel-none-elf/bin:$HOME/.local/psn00bsdk/bin:$PATH
+export PSN00BSDK_LIBS=$HOME/.local/psn00bsdk/lib/libpsn00b
+```
 
 ## Building the engine
 
@@ -42,4 +71,4 @@ cmake --preset default
 cmake --build build
 ```
 
-Output: `engine/build/vf2ps1.bin` + `.cue`.
+Output: `engine/build/vf2ps1.bin` + `.cue`. Open the `.cue` in DuckStation or pcsx-redux.

@@ -36,7 +36,7 @@ cmake --preset default
 cmake --build build
 ```
 
-Needs the `mipsel-none-elf` toolchain and PSn00bSDK installed, with `PSN00BSDK_LIBS` set. Test in pcsx-redux or
+Needs the `mipsel-none-elf` toolchain and PSn00bSDK installed under `~/.local`, on `PATH`, with `PSN00BSDK_LIBS` set (see README.md). Test in pcsx-redux or
 DuckStation (not MAME-based emulators).
 
 ## Conventions
