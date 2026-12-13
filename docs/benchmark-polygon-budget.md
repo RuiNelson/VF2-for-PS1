@@ -65,11 +65,40 @@ What made the difference:
    scene: about 70 lines of CPU time lost each frame. Sorting the text into the frame's own ordering table
    (`FntSort`) removed the wait.
 
+## A 3D stage
+
+`engine/src/stage.c` adds an original 3D stage around the ring (a stone arena at dusk), **1090 polygons** in
+all with the ring floor:
+
+- the ring as a raised platform;
+- the arena's ground;
+- four textured stone pillars;
+- a textured stone wall all round;
+- a skyline of 28 textured blocks beyond the wall;
+- a gradient sky band.
+
+It is lit once when built and transformed once per frame with the camera. Whole objects whose bounding
+sphere is out of view are skipped. The depth for sorting became depth / 8, so the ordering table reaches the
+far scenery.
+
+| Scene | CPU done (of 263 lines) | Stage CPU | Polygons drawn | Frame rate |
+| --- | --- | --- | --- | --- |
+| Fighters, ring, HUD | ~231 | none | ~1100 + 256 | 60 |
+| + 3D stage | **~322** | 92 | ~1100 + ~435 | **30** |
+| + sky only above the wall | ~324 | 94 | ~1100 + ~435 | 30 |
+
+**With a full 3D stage the frame no longer fits: 30 fps.** The CPU is the limit: about 60 lines over. The
+fighters take about 105 lines each, the stage about 94 and the ring about 23. The GPU finishes just after the
+CPU, so filling the screen is not what holds it back. Drawing less sky changed nothing.
+
+This matches the choice Tekken 3 made on the PS1 (2D panoramas instead of 3D stages). It also shows the
+difference with the Saturn: its VDP2 draws scrolling and rotating background planes, floors included, in
+hardware, without the CPU or the polygon budget. On the PS1 every part of a background costs polygons.
+
 ## What this does not cover yet
 
 - **Real textures.** The generated textures have the arcade's share and size, but not its mipmaps or texture
   page layout.
-- **A stage.** Only a floor is drawn here. The arcade game has full 3D stages.
 - **Resolution.** The arcade runs at 496 × 384, and this test at 320 × 240.
 - **Real hardware.** DuckStation's timing is close to the real console but not exact. The numbers should be
   checked on a real console.
