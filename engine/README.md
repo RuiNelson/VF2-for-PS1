@@ -1,10 +1,12 @@
 # engine
 
 The PS1 engine: C on PSn00bSDK, built with CMake. Right now it runs the polygon-budget benchmark: two original
-stand-in fighters at the arcade fighters' polygon budget, fighting at 60 fps (see
+stand-in fighters (meshes embedded from `build/assets`, made by `python3 tools/extract/mannequin_vfm.py`) at the arcade fighters' polygon budget, fighting at 60 fps (see
 [../docs/benchmark-polygon-budget.md](../docs/benchmark-polygon-budget.md)).
 
 ## Building and running
+
+The demo's models are files in `build/assets`; make them first with `python3 tools/extract/mannequin_vfm.py`.
 
 ```bash
 cmake --preset release        # -O2: use this one to measure
@@ -53,7 +55,8 @@ files say how.
 | `stage` | The 3D stage around the ring, and the sky |
 | `panorama` | The 2D panorama that can replace the distant stage |
 | `backdrop` | A full-screen 2D backdrop of sprites, replacing ring, stage and sky |
-| `fighter` | A fighter's public API (`fighter.h`). `fighter_model.c` holds the mesh, generated textures, pre-built GPU packets and drawing. `fighter_moves.c` holds the poses, moves, hits and the simple AI. `fighter_internal.h` is what the two share |
+| `vfm` | The generic mesh renderer: loads a model in the VFM1 format ([../docs/formats/vfm.md](../docs/formats/vfm.md)) and draws it from one matrix per part |
+| `fighter` | A fighter's public API (`fighter.h`). `fighter_model.c` holds the skeleton and the part matrices, and draws through `vfm`. `fighter_moves.c` holds the poses, moves, hits and the simple AI. `fighter_internal.h` is what the two share |
 | `match` | A match's rules: clock, energy, rounds |
 | `hud` | The HUD: energy bars, clock, round lamps |
 | `stats` | The timings overlay |

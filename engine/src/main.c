@@ -1,8 +1,7 @@
 /*
  * VF2-for-PS1: the polygon-budget benchmark.
  *
- * Two original stand-in fighters, each with the arcade fighters' near-detail
- * polygon count and share of textured polygons, fight on a 10 m ring in front
+ * Two original stand-in fighters (generic meshes drawn by the vfm renderer) fight on a 10 m ring in front
  * of a 3D stage or a 2D panorama, at 320 x 240, 60 fps. The overlay shows what
  * each part of the frame costs.
  *
@@ -32,6 +31,9 @@
 #include "stats.h"
 #include "vram.h"
 
+/* The demo's models, embedded from build/assets (tools/extract/mannequin_vfm.py). */
+extern const uint8_t mannequin_a[], mannequin_b[];
+
 int main(int argc, const char **argv) {
 	(void) argc;
 	(void) argv;
@@ -41,16 +43,15 @@ int main(int argc, const char **argv) {
 	profile_init();
 
 	ring_init();
-	int quads, triangles;
-	const int fighter_polygons = fighter_mesh_init(&quads, &triangles);
 	const int stage_polygons = stage_init(VRAM_STAGE_TEX_X, VRAM_STAGE_CLUT_Y);
 	panorama_init(VRAM_PANORAMA_TEX_X, VRAM_PANORAMA_CLUT_Y);
 	backdrop_init(VRAM_BACKDROP_TEX_X, VRAM_BACKDROP_CLUT_Y);
 
 	/* Each faces the other (a model's front is -Z). */
 	static Fighter fighters[2];
-	fighter_init(&fighters[0], -1200, -1024, 210, 75, 60, 0, VRAM_FIGHTER_TEX_X(0), VRAM_FIGHTER_CLUT_Y(0));
-	fighter_init(&fighters[1],  1200,  1024, 60, 110, 215, 8, VRAM_FIGHTER_TEX_X(1), VRAM_FIGHTER_CLUT_Y(1));
+	fighter_init(&fighters[0], -1200, -1024, 0, mannequin_a, 0, VRAM_FIGHTER_TEX_X, VRAM_FIGHTER_TEX_Y(0), VRAM_FIGHTER_CLUT_Y(0));
+	fighter_init(&fighters[1],  1200,  1024, 8, mannequin_b, 1, VRAM_FIGHTER_TEX_X, VRAM_FIGHTER_TEX_Y(1), VRAM_FIGHTER_CLUT_Y(1));
+	const int fighter_polygons = fighters[0].model.faces;
 
 	Camera   camera;
 	Match    match;

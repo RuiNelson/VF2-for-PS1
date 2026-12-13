@@ -248,8 +248,8 @@ static void pose_joints(int pose, SVECTOR *j, int *root_dy) {
 	*root_dy = p->root_dy;
 }
 
-void fighter_init(Fighter *f, int x, int facing, int r, int g, int b, int seed,
-	int vram_x, int clut_y) {
+void fighter_init(Fighter *f, int x, int facing, int seed, const uint8_t *vfm_file, int slot,
+	int vram_x, int vram_y, int clut_y) {
 	f->pos      = (VECTOR) { x, STAND_Y, 0 };
 	f->facing   = (SVECTOR) { 0, (int16_t) facing, 0, 0 };
 	f->move     = M_IDLE;
@@ -261,7 +261,7 @@ void fighter_init(Fighter *f, int x, int facing, int r, int g, int b, int seed,
 	f->dy       = 0;
 	pose_joints(PO_GUARD, f->base, &f->dy);
 
-	fighter_model_init(f, r, g, b, vram_x, clut_y);
+	fighter_model_init(f, vfm_file, slot, vram_x, vram_y, clut_y);
 }
 
 static int rand_below(Fighter *f, int n) {

@@ -15,6 +15,5 @@ enum {
 /* Root (hips) height when standing: the legs' length plus the feet. */
 #define STAND_Y (-1060)
 
-/* Sets up a fighter's look: colour ramps, textures (two 4 bpp pages from
- * vram_x, a palette on row clut_y) and its pre-built GPU packets. */
-void fighter_model_init(Fighter *f, int r, int g, int b, int vram_x, int clut_y);
+/* Loads a fighter's model into its slot (fighter_model.c). */
+void fighter_model_init(Fighter *f, const uint8_t *vfm_file, int slot, int vram_x, int vram_y, int clut_y);

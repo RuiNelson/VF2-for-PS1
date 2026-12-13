@@ -18,6 +18,7 @@ set(VF2_SOURCES
 	src/panorama.c
 	src/backdrop.c
 	src/fighter_model.c
+	src/vfm.c
 	src/fighter_moves.c
 	src/match.c
 	src/hud.c
@@ -31,6 +32,17 @@ psn00bsdk_add_executable(vf2ps1 GPREL ${VF2_SOURCES})
 set_source_files_properties(${VF2_SOURCES} PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:-O3>")
 set_target_properties(vf2ps1 PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
 target_compile_options(vf2ps1 PRIVATE -Wall -Wextra)
+
+# The models, embedded: files in the VFM1 format (docs/formats/vfm.md) that tools/extract writes into
+# build/assets. The demo's are two original mannequins: python3 tools/extract/mannequin_vfm.py
+foreach(model mannequin_a mannequin_b)
+	set(path ${PROJECT_SOURCE_DIR}/../build/assets/${model}.vfm)
+	if(NOT EXISTS ${path})
+		message(FATAL_ERROR "${path} is missing: run python3 tools/extract/mannequin_vfm.py")
+	endif()
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${path})
+	psn00bsdk_target_incbin(vf2ps1 PRIVATE ${model} ${path})
+endforeach()
 
 # CD image (.bin/.cue). Assets and CD-DA tracks generated from the user's ROM
 # are added here later (see iso.xml).

@@ -14,4 +14,8 @@ Written so far:
   swings) as OBJ into `build/models/fighters/`, and counts their polygons (see `docs/formats/fighters.md`).
   Pass `--costume 2` for the second costumes.
 
+- `fighter_pack.py`: packs a fighter's close-up models and textures into a VFM1 file (`docs/formats/vfm.md`), from the
+  texture dump `tools/oracle/tex_dump.py` makes.
+- `mannequin_vfm.py`: the demo's two original mannequins as VFM1 files, the engine's test models.
+
 The rest is to do.
