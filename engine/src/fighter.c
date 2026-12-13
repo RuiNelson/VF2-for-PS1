@@ -1,7 +1,12 @@
 #include <stddef.h>
 #include <psxgpu.h>
 #include <inline_c.h>
+#include <hwregs_c.h>
 #include "fighter.h"
+
+/* Profiling (timer 2 at the system clock / 8): where a fighter's time goes. */
+FighterProfile fighter_profile;
+#define NOW() ((uint16_t) TIMER_VALUE(2))
 
 /* Every part is a tapered, slightly bulging tube along its local Y axis,
  * closed at both ends by triangle fans. */
@@ -64,12 +69,32 @@ typedef struct {
 
 static SVECTOR verts[MAX_VERTS];
 static Face    faces[MAX_FACES];
+
+/*
+ * Per part, for lighting and culling whole groups of faces at once. A part's
+ * faces are stored side by side: SIDES columns of `rings` quads each (a
+ * column's quads all face about the same way), then the two end caps' fans.
+ *   side_n: each column's outward normal, across (x, z; 127 = 1.0)
+ *   ring_ny: each ring's outward normal's y (the taper and bulge's tilt)
+ *   cap_ny: each cap's outward normal's y
+ * A face's normal is then about (side_n[s].x, ring_ny[r], side_n[s].z): its
+ * light is side_term[s] + ring_term[r], with no multiply per face.
+ */
+#define MAX_RINGS 12
+static int8_t side_nx[FIGHTER_PARTS][SIDES], side_nz[FIGHTER_PARTS][SIDES];
+static int8_t ring_ny[FIGHTER_PARTS][MAX_RINGS], cap_ny[FIGHTER_PARTS][2];
+/* Each part's texture rows, one per ring edge (v << 8), worked out once. */
+static uint32_t part_vrow[FIGHTER_PARTS][MAX_RINGS + 1];
 static int     part_vert[FIGHTER_PARTS + 1], part_face[FIGHTER_PARTS + 1];
 static int     n_verts, n_faces;
 
-/* The current part's screen positions and depths, in the 1 KB scratchpad. */
-#define SCRATCH_SXY ((uint32_t *) 0x1f800000)
-#define SCRATCH_SZ  ((uint16_t *) (0x1f800000 + 4 * MAX_PART_VERTS))
+/* The current part's screen positions and depths, and its per-ring light terms
+ * and texture rows, in the 1 KB scratchpad (fast: main RAM has no data cache). */
+#define SCRATCH_SXY  ((uint32_t *) 0x1f800000)
+#define SCRATCH_SZ   ((uint16_t *) (0x1f800000 + 4 * MAX_PART_VERTS))
+#define SCRATCH_RING ((int *) (0x1f800000 + 6 * MAX_PART_VERTS))
+#define SCRATCH_VROW ((uint32_t *) (0x1f800000 + 6 * MAX_PART_VERTS + 4 * MAX_RINGS))
+_Static_assert(6 * MAX_PART_VERTS + 4 * MAX_RINGS + 4 * (MAX_RINGS + 1) <= 1024, "scratchpad");
 
 static void add_face(int base, int a, int b, int c, int d, int quad, int page, const uint16_t *uv) {
 	const SVECTOR *va = &verts[a], *vb = &verts[b], *vc = &verts[c];
@@ -141,8 +166,8 @@ int fighter_mesh_init(int *quads, int *triangles) {
 		 * winding is the same seen from outside. */
 		const int flip = d->length < 0;
 
-		for (int r = 0; r < d->rings; r++) {
-			for (int s = 0; s < SIDES; s++) {
+		for (int s = 0; s < SIDES; s++) {
+			for (int r = 0; r < d->rings; r++) {
 				int s1 = (s + 1) % SIDES;
 				int a = base + r * SIDES + s,       b = base + r * SIDES + s1;
 				int c = base + (r + 1) * SIDES + s, e = base + (r + 1) * SIDES + s1;
@@ -155,19 +180,44 @@ int fighter_mesh_init(int *quads, int *triangles) {
 				q++;
 			}
 		}
-		for (int s = 0; s < SIDES; s++) {
-			int s1 = (s + 1) % SIDES;
-			int a0 = base + s, b0 = base + s1;
-			int a1 = base + d->rings * SIDES + s, b1 = base + d->rings * SIDES + s1;
-			if (flip) {
-				add_face(base, cap0, a0, b0, 0, 0, 0, NULL);
-				add_face(base, cap1, b1, a1, 0, 0, 0, NULL);
-			} else {
-				add_face(base, cap0, b0, a0, 0, 0, 0, NULL);
-				add_face(base, cap1, a1, b1, 0, 0, 0, NULL);
+		for (int cap = 0; cap < 2; cap++) {
+			for (int s = 0; s < SIDES; s++) {
+				int s1 = (s + 1) % SIDES;
+				if (cap == 0) {
+					int a0 = base + s, b0 = base + s1;
+					if (flip)
+						add_face(base, cap0, a0, b0, 0, 0, 0, NULL);
+					else
+						add_face(base, cap0, b0, a0, 0, 0, 0, NULL);
+				} else {
+					int a1 = base + d->rings * SIDES + s, b1 = base + d->rings * SIDES + s1;
+					if (flip)
+						add_face(base, cap1, b1, a1, 0, 0, 0, NULL);
+					else
+						add_face(base, cap1, a1, b1, 0, 0, 0, NULL);
+				}
+				t++;
 			}
-			t += 2;
 		}
+
+		/* The groups' normals, from the faces themselves (outward: the faces'
+		 * own are inward). Columns: their middle ring's face, across only. */
+		const Face *pf = &faces[part_face[p]];
+		for (int s = 0; s < SIDES; s++) {
+			uint32_t w1 = pf[s * d->rings + d->rings / 2].w1;
+			int hx = -(int8_t) w1, hz = -(int8_t) (w1 >> 16);
+			int len = SquareRoot0(hx * hx + hz * hz);
+			if (len == 0)
+				len = 1;
+			side_nx[p][s] = (int8_t) (hx * 127 / len);
+			side_nz[p][s] = (int8_t) (hz * 127 / len);
+		}
+		for (int r = 0; r < d->rings; r++)
+			ring_ny[p][r] = (int8_t) -(int8_t) (pf[r].w1 >> 8);
+		for (int k = 0; k < 2; k++)
+			cap_ny[p][k] = (int8_t) -(int8_t) (pf[SIDES * d->rings + k * SIDES].w1 >> 8);
+		for (int r = 0; r <= d->rings; r++)
+			part_vrow[p][r] = (uint32_t) (((p & 7) >> 1) * 64 + r * 63 / d->rings) << 8;
 	}
 	part_vert[FIGHTER_PARTS] = n_verts;
 	part_face[FIGHTER_PARTS] = n_faces;
@@ -392,6 +442,7 @@ void fighter_init(Fighter *f, int x, int facing, int r, int g, int b, int script
 /* Plays the current move: eases from the previous key's pose to this key's,
  * every joint, every frame. */
 void fighter_update(Fighter *f, const Fighter *opponent) {
+	const uint16_t t_in = NOW();
 	const Move *m = &moves[f->move];
 	const Key  *k = &m->keys[f->key];
 	int from_pose = f->key > 0 ? m->keys[f->key - 1].pose : PO_GUARD;
@@ -438,6 +489,7 @@ void fighter_update(Fighter *f, const Fighter *opponent) {
 				f->hits++;
 		}
 	}
+	fighter_profile.update += (uint16_t) (NOW() - t_in);
 }
 
 /* ---- Drawing ------------------------------------------------------------- */
@@ -463,109 +515,172 @@ static void transform_part(int p) {
 	}
 }
 
+/*
+ * Drawing. A part is a regular grid (SIDES columns x rings, then two fans), so
+ * a face's vertex indices and texture coordinates follow from its column and
+ * ring: nothing is read from memory per face but the screen positions (in the
+ * scratchpad), the OT slot and the colour word. Light is one term per column
+ * plus one per ring; whole columns facing away are skipped, and columns facing
+ * the camera skip the per-face test.
+ */
+
+static uint32_t *emit_ft4(uint32_t *prim, uint32_t *ot, uint32_t z, uint32_t colour,
+	uint32_t a, uint32_t b, uint32_t c, uint32_t d,
+	uint32_t uv0, uint32_t uv1, uint32_t uv2, uint32_t uv3) {
+	prim[0] = (9u << 24) | (ot[z] & 0x00ffffff);
+	prim[1] = 0x2c000000u | colour;
+	prim[2] = a; prim[3] = uv0;
+	prim[4] = b; prim[5] = uv1;
+	prim[6] = c; prim[7] = uv2;
+	prim[8] = d; prim[9] = uv3;
+	ot[z] = (uint32_t) prim & 0x00ffffff;
+	return prim + 10;
+}
+
+static inline int back_facing(uint32_t a, uint32_t b, uint32_t c) {
+	const int ax = (int16_t) a, ay = (int32_t) a >> 16;
+	return ((int16_t) b - ax) * (((int32_t) c >> 16) - ay) - (((int32_t) b >> 16) - ay) * ((int16_t) c - ax) <= 0;
+}
+
 void fighter_draw(const Fighter *f, DrawContext *ctx) {
-	MATRIX world[FIGHTER_PARTS];
+	MATRIX view[FIGHTER_PARTS];
 	uint32_t *ot = ctx->ot, *prim = ctx->next_prim, *end = ctx->prim_end - 12;
 	const uint32_t ot_max = (uint32_t) ctx->ot_length;
-	const uint32_t *ramp = f->ramp, *tex_ramp = f->tex_ramp;
 	const uint32_t clut = (uint32_t) f->clut << 16;
-	const uint32_t tpage[2] = { (uint32_t) f->tpage[0] << 16, (uint32_t) f->tpage[1] << 16 };
 	const uint32_t *sxy = SCRATCH_SXY;
 	const uint16_t *sz  = SCRATCH_SZ;
 	int drawn = 0;
 
+	/* The light, towards it, in camera space (the parts' matrices are). */
+	const MATRIX *cam = &ctx->camera;
+	const int Lw[3] = { -ctx->light.vx, -ctx->light.vy, -ctx->light.vz };
+	const int Lc[3] = {
+		(cam->m[0][0] * Lw[0] + cam->m[0][1] * Lw[1] + cam->m[0][2] * Lw[2]) >> 12,
+		(cam->m[1][0] * Lw[0] + cam->m[1][1] * Lw[1] + cam->m[1][2] * Lw[2]) >> 12,
+		(cam->m[2][0] * Lw[0] + cam->m[2][1] * Lw[1] + cam->m[2][2] * Lw[2]) >> 12 };
+
 	for (int p = 0; p < FIGHTER_PARTS; p++) {
 		const PartDef *d = &parts[p];
+		const int rings = d->rings;
 		MATRIX local;
+		const uint16_t t0 = NOW();
 
+		/* Straight into camera space: each part's matrix is its parent's
+		 * times its own joint (the root: the camera's times the fighter's). */
 		RotMatrix((SVECTOR *) &f->joint[p], &local);
 		local.t[0] = d->ox;
 		local.t[1] = d->oy;
 		local.t[2] = d->oz;
-
 		if (d->parent < 0) {
-			MATRIX root;
+			MATRIX root, root_view;
 			RotMatrix((SVECTOR *) &f->facing, &root);
 			root.t[0] = f->pos.vx;
 			root.t[1] = f->pos.vy;
 			root.t[2] = f->pos.vz;
-			CompMatrixLV(&root, &local, &world[p]);
+			CompMatrixLV((MATRIX *) cam, &root, &root_view);
+			CompMatrixLV(&root_view, &local, &view[p]);
 		} else {
-			CompMatrixLV(&world[d->parent], &local, &world[p]);
+			CompMatrixLV(&view[d->parent], &local, &view[p]);
+		}
+		const MATRIX *v = &view[p];
+		gte_SetRotMatrix(v);
+		gte_SetTransMatrix(v);
+		const uint16_t t1 = NOW();
+		transform_part(p);
+		const uint16_t t2 = NOW();
+		fighter_profile.matrix += (uint16_t) (t1 - t0);
+		fighter_profile.transform += (uint16_t) (t2 - t1);
+
+		#define TO_PART(vec, j) ((v->m[0][j] * (vec)[0] + v->m[1][j] * (vec)[1] + v->m[2][j] * (vec)[2]) >> 12)
+		/* Light in the part's space, scaled so a 127-long normal's dot >> 8 is 0..150. */
+		const int lx = TO_PART(Lc, 0) * 302 >> 12, ly = TO_PART(Lc, 1) * 302 >> 12, lz = TO_PART(Lc, 2) * 302 >> 12;
+		/* The view: the camera (at the origin) to the part's middle, in its space. */
+		const int mid = d->length / 2;
+		const int centre[3] = { v->t[0] + (v->m[0][1] * mid >> 12), v->t[1] + (v->m[1][1] * mid >> 12),
+			v->t[2] + (v->m[2][1] * mid >> 12) };
+		const int vx = TO_PART(centre, 0), vy = TO_PART(centre, 1), vz = TO_PART(centre, 2);
+		#undef TO_PART
+		const int cull = p != P_HEAD;   /* the head is nearly a sphere: tested face by face */
+		const int margin = cull ? 44 * SquareRoot0(vx * vx + vy * vy + vz * vz) : 0;   /* 0.35 x 127 x |v| */
+
+		/* Per ring: the light's term and the texture row, into the scratchpad. */
+		int *const ring_term = SCRATCH_RING;
+		uint32_t *const vrow = SCRATCH_VROW;
+		const int cell_u = (p & 1) * 128;
+		for (int r = 0; r < rings; r++)
+			ring_term[r] = ring_ny[p][r] * ly >> 8;
+		for (int r = 0; r <= rings; r++)
+			vrow[r] = part_vrow[p][r];
+		const uint32_t tpage = (uint32_t) f->tpage[p >> 3] << 16;
+		const int flip = d->length < 0;
+
+		for (int s = 0; s < SIDES; s++) {
+			int test = 1;
+			if (cull) {
+				const int facing = -(side_nx[p][s] * vx + side_nz[p][s] * vz);
+				if (facing < -margin)
+					continue;
+				test = facing <= margin;
+			}
+			const int lum0 = (side_nx[p][s] * lx + side_nz[p][s] * lz) >> 8;
+			const int s1 = (s + 1) & (SIDES - 1);
+			const uint32_t u0 = (uint32_t) (cell_u + s * 16), u1 = (uint32_t) (s == SIDES - 1 ? cell_u + 127 : cell_u + s * 16 + 16);
+			const uint32_t uL = flip ? u1 : u0, uR = flip ? u0 : u1;
+			int iL = flip ? s1 : s, iR = flip ? s : s1;   /* corners 0 and 1's columns */
+
+			for (int r = 0; r < rings; r++, iL += SIDES, iR += SIDES) {
+				const uint32_t a = sxy[iL], b = sxy[iR], c = sxy[iL + SIDES];
+				if (test && back_facing(a, b, c))
+					continue;
+				if (prim >= end)
+					goto full;
+				const uint32_t z = (uint32_t) (sz[iL] + sz[iR] + sz[iL + SIDES] + sz[iR + SIDES]) >> 5;
+				if (z - 1 >= ot_max - 1)
+					continue;
+				int light = lum0 + ring_term[r];
+				const uint32_t colour = f->tex_ramp[70 + (light > 0 ? light : 0)];
+				const uint32_t top = vrow[r], bottom = vrow[r + 1];
+				prim = emit_ft4(prim, ot, z, colour, a, b, c, sxy[iR + SIDES],
+					uL | top | clut, uR | top | tpage, uL | bottom, uR | bottom);
+				drawn++;
+			}
 		}
 
-		/* Camera-space transform for the GTE. */
-		MATRIX view;
-		CompMatrixLV(&ctx->camera, &world[p], &view);
-		gte_SetRotMatrix(&view);
-		gte_SetTransMatrix(&view);
-		transform_part(p);
-
-		/* The light in the part's own space (the world rotation's transpose),
-		 * scaled so a dot product with a 127-long normal, >> 8, gives 0..150. */
-		const MATRIX *w = &world[p];
-		const int lx = ((w->m[0][0] * ctx->light.vx + w->m[1][0] * ctx->light.vy + w->m[2][0] * ctx->light.vz) >> 12) * 302 >> 12;
-		const int ly = ((w->m[0][1] * ctx->light.vx + w->m[1][1] * ctx->light.vy + w->m[2][1] * ctx->light.vz) >> 12) * 302 >> 12;
-		const int lz = ((w->m[0][2] * ctx->light.vx + w->m[1][2] * ctx->light.vy + w->m[2][2] * ctx->light.vz) >> 12) * 302 >> 12;
-
-		const Face *fc = &faces[part_face[p]], *fc_end = &faces[part_face[p + 1]];
-		for (; fc < fc_end; fc++) {
-			const uint32_t w0 = fc->w0;
-			const uint32_t i0 = w0 & 0xff, i1 = (w0 >> 8) & 0xff, i2 = (w0 >> 16) & 0xff;
-			const uint32_t a = sxy[i0], b = sxy[i1], c = sxy[i2];
-
-			/* Back-face culling on screen. */
-			const int ax = (int16_t) a, ay = (int32_t) a >> 16;
-			const int cross = ((int16_t) b - ax) * (((int32_t) c >> 16) - ay) -
-				(((int32_t) b >> 16) - ay) * ((int16_t) c - ax);
-			if (cross <= 0)
-				continue;
-			if (prim >= end)
-				goto full;
-
-			const uint32_t w1 = fc->w1;
-			const int quad = (w1 >> 24) & 1;
-			uint32_t z;
-			if (quad) {
-				const uint32_t i3 = w0 >> 24;
-				z = (uint32_t) (sz[i0] + sz[i1] + sz[i2] + sz[i3]) >> 5;   /* OT: depth / 8 */
+		/* The two caps' fans: flat. */
+		const int cap_v0 = (rings + 1) * SIDES;
+		for (int k = 0; k < 2; k++) {
+			int test = 1;
+			if (cull) {
+				const int facing = -(cap_ny[p][k] * vy);
+				if (facing < -margin)
+					continue;
+				test = facing <= margin;
+			}
+			const int light = cap_ny[p][k] * ly >> 8;
+			const uint32_t colour = f->ramp[70 + (light > 0 ? light : 0)];
+			const int centre_i = cap_v0 + k, ring0 = k ? rings * SIDES : 0;
+			/* Winding as built: cap 0 (centre, s+1, s), cap 1 (centre, s, s+1); flipped parts the other way. */
+			const int swap = k ^ flip;
+			for (int s = 0; s < SIDES; s++) {
+				const int i1 = ring0 + (swap ? s : (s + 1) & (SIDES - 1));
+				const int i2 = ring0 + (swap ? (s + 1) & (SIDES - 1) : s);
+				const uint32_t a = sxy[centre_i], b = sxy[i1], c = sxy[i2];
+				if (test && back_facing(a, b, c))
+					continue;
+				if (prim >= end)
+					goto full;
+				const uint32_t z = (uint32_t) ((sz[centre_i] + sz[i1] + sz[i2]) * 21) >> 9;
 				if (z - 1 >= ot_max - 1)
 					continue;
-				/* Flat lighting: ambient + per-face variation + diffuse. */
-				int dot = (int8_t) w1 * lx + (int8_t) (w1 >> 8) * ly + (int8_t) (w1 >> 16) * lz;
-				int lum = 70 + (int) (w1 >> 28) + (dot > 0 ? dot >> 8 : 0);
-				if (w1 & (1u << 26)) {
-					/* Textured, lit by modulating the texture: POLY_FT4. */
-					const uint32_t w2 = fc->w2, w3 = fc->w3;
-					prim[0] = (9u << 24) | (ot[z] & 0x00ffffff);
-					prim[1] = 0x2c000000u | tex_ramp[lum];
-					prim[2] = a; prim[3] = (w2 & 0xffff) | clut;
-					prim[4] = b; prim[5] = (w2 >> 16) | tpage[(w1 >> 25) & 1];
-					prim[6] = c; prim[7] = w3 & 0xffff;
-					prim[8] = sxy[i3]; prim[9] = w3 >> 16;
-					ot[z] = (uint32_t) prim & 0x00ffffff;
-					prim += 10;
-				} else {
-					prim[0] = (5u << 24) | (ot[z] & 0x00ffffff);
-					prim[1] = 0x28000000u | ramp[lum];
-					prim[2] = a; prim[3] = b; prim[4] = c; prim[5] = sxy[i3];
-					ot[z] = (uint32_t) prim & 0x00ffffff;
-					prim += 6;
-				}
-			} else {
-				z = (uint32_t) ((sz[i0] + sz[i1] + sz[i2]) * 21) >> 9;
-				if (z - 1 >= ot_max - 1)
-					continue;
-				int dot = (int8_t) w1 * lx + (int8_t) (w1 >> 8) * ly + (int8_t) (w1 >> 16) * lz;
-				int lum = 70 + (int) (w1 >> 28) + (dot > 0 ? dot >> 8 : 0);
 				prim[0] = (4u << 24) | (ot[z] & 0x00ffffff);
-				prim[1] = 0x20000000u | ramp[lum];
+				prim[1] = 0x20000000u | colour;
 				prim[2] = a; prim[3] = b; prim[4] = c;
 				ot[z] = (uint32_t) prim & 0x00ffffff;
 				prim += 5;
+				drawn++;
 			}
-			drawn++;
 		}
+		fighter_profile.faces += (uint16_t) (NOW() - t2);
 	}
 full:
 	ctx->next_prim = prim;

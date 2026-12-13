@@ -99,6 +99,47 @@ This matches the choice Tekken 3 made on the PS1 (2D panoramas instead of 3D sta
 difference with the Saturn: its VDP2 draws scrolling and rotating background planes, floors included, in
 hardware, without the CPU or the polygon budget. On the PS1 every part of a background costs polygons.
 
+## Back to 60 fps
+
+The goal is 60 fps, with the fighters still at the arcade's full near budget (2 × 1216 polygons). Profiling
+the fighters with timer 2 (system clock / 8) showed where the time went: animation 3 lines, matrices 21,
+vertex transform 35, and **per-face work 160 lines** for both fighters. The R3000 has no data cache, so
+every read from main RAM costs.
+
+Changes that paid off:
+
+- **Fighters: nothing read from memory per face.** A part is a regular grid (8 columns × its rings, then
+  two fans), so each face's vertex indices and texture coordinates follow from its column and ring.
+- **Fighters: lighting per column and per ring.** A face's normal is about (column across, ring's tilt), so
+  its light is a column term plus a ring term: two additions, no multiply.
+- **Fighters: whole columns culled.** A column facing well away from the camera is skipped; one facing well
+  towards it skips the per-face back-face test. The head, close to a sphere, is still tested face by face.
+- **Fighters: matrices built straight in camera space.** One matrix composition less per part.
+- **Stage: whole surfaces culled before transforming.** Every wall, block side, top and ground slab is an
+  object with its plane: skipped if the camera is behind it. Blocks and pillars are also skipped as a group
+  when their bounding sphere is out of view.
+- **Stage: geometry nobody sees isn't built.** The skyline's lower parts are hidden by the wall from the fight
+  camera, and the ground slab on the camera's side is hidden by the ring.
+- **Scratchpad.** The ring's vertices, each stage object's, and each fighter part's per-ring terms live in
+  the 1 KB scratchpad.
+- **GPU: no screen clear in the fight view.** Sky, haze, scenery and ring cover the screen.
+- **Debug overlay.** It was costing a frame's worth of time: `FntFlush` waited for the GPU, and `sprintf`
+  cost ~20 lines. It now uses `FntSort` and a minimal integer formatter, and the text is rebuilt twice a
+  second.
+
+Two things that did *not* matter, measured: drawing the stage untextured (the GPU time barely changed), and
+CPU/GPU bus contention (with the GPU idle, the fighters cost the same).
+
+| Scenery | Frame done (CPU, of 263) | Stage | Fighters (each) | Frame rate |
+| --- | --- | --- | --- | --- |
+| 2D panorama, before | ~248 + overlay | 16 | 106–111 | 30 |
+| 2D panorama, after | **~225** | 5 | ~101 | **60** |
+| 3D stage, before | ~287 + overlay | ~60 | ~105 | 30 |
+| 3D stage, after | **~247** | 28 | ~100 | **60** |
+
+Both run at **60 fps with the arcade's full fighter budget**. The 2D panorama leaves about 38 lines spare and
+the 3D stage about 16.
+
 ## What this does not cover yet
 
 - **Real textures.** The generated textures have the arcade's share and size, but not its mipmaps or texture

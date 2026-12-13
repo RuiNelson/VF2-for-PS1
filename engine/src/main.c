@@ -11,7 +11,8 @@
  * The camera is a side-on fighting-game view that follows the fighters; a
  * fighting-game HUD (energy bars, clock, rounds) is drawn over it.
  *
- * Player 1: Triangle switches to an orbiting camera (benchmark / debug: d-pad
+ * Player 1: Circle switches the scenery between 3D and a 2D panorama,
+ * Triangle switches to an orbiting camera (benchmark / debug: d-pad
  * left/right orbits, up/down zooms), Select shows or hides the timings, Cross
  * pauses the fighters.
  */
@@ -22,7 +23,7 @@
 #include <psxpad.h>
 #include <psxgte.h>
 #include <inline_c.h>
-#include <stdio.h>
+#include <hwregs_c.h>
 #include "fighter.h"
 #include "stage.h"
 
@@ -45,12 +46,14 @@ static int     cur;
 static uint8_t pad_buf[2][34];
 
 /* Ring: a flat grid, checkered. */
-#define RING_CELLS 16
+#define RING_CELLS 12
 #define RING_HALF  5000   /* a 10 m ring: about five body lengths across */
 #define RING_VERTS ((RING_CELLS + 1) * (RING_CELLS + 1))
 static SVECTOR  ring_verts[RING_VERTS];
-static uint32_t ring_sxy[RING_VERTS];
-static int16_t  ring_sz[RING_VERTS];
+/* Its screen positions and depths in the 1 KB scratchpad (the fighters reuse it later). */
+#define ring_sxy ((uint32_t *) 0x1f800000)
+#define ring_sz  ((int16_t *) (0x1f800000 + 4 * RING_VERTS))
+_Static_assert(RING_VERTS * 6 <= 1024, "the ring's vertices must fit the scratchpad");
 
 static void video_init(void) {
 	ResetGraph(0);
@@ -199,17 +202,43 @@ static uint32_t *hud_bar(uint32_t *prim, uint32_t *ot, int left, int energy) {
 	return prim;
 }
 
+/* A minimal text builder for the timings overlay: sprintf costs a frame's worth
+ * of scanlines on this CPU, and would make the frame it runs in miss 60 fps. */
+static char *put_str(char *p, const char *s) {
+	while (*s)
+		*p++ = *s++;
+	return p;
+}
+
+static char *put_int(char *p, int v) {
+	char digits[12];
+	int n = 0;
+	if (v < 0) {
+		*p++ = '-';
+		v = -v;
+	}
+	do {
+		digits[n++] = (char) ('0' + v % 10);
+		v /= 10;
+	} while (v && n < 11);
+	while (n)
+		*p++ = digits[--n];
+	return p;
+}
+
 int main(int argc, const char **argv) {
 	(void) argc;
 	(void) argv;
 
 	video_init();
 	pads_init();
+	TIMER_CTRL(2) = 0x0200;   /* timer 2: free-running at the system clock / 8 (profiling) */
 	ring_init();
 
 	int quads, tris;
 	int per_fighter = fighter_mesh_init(&quads, &tris);
 	int stage_polys = stage_init(576, 482);
+	stage_panorama_init(640, 483);
 
 	/* Each faces the other: the model's front is -Z. */
 	static Fighter fighters[2];
@@ -218,6 +247,12 @@ int main(int argc, const char **argv) {
 
 	/* Cameras: the fight's side view (following the fighters), or an orbit. */
 	int orbit = 0, show_stats = 1, paused = 0;
+#ifdef START_IN_3D
+	int panorama = 0;
+#else
+	int panorama = 1;   /* Circle switches to the 3D stage */
+#endif
+	int focal = 700;
 	uint16_t btn_was = 0;
 	int orbit_angle = 300, orbit_dist = 9000;
 	int cam_x = 0, cam_dist = 12000;
@@ -231,6 +266,7 @@ int main(int argc, const char **argv) {
 	int cpu_lines = 0, gpu_lines = 0, drawn = 0, ring_polys = 0;
 	int t_start = 0, t_ring = 0, t_a = 0, t_b = 0;   /* scanlines since the last VSync() */
 	int t_stage = 0, stage_drawn = 0;
+	int frame_cpu = 0;
 
 	for (;;) {
 		Frame *f = &frames[cur];
@@ -238,6 +274,7 @@ int main(int argc, const char **argv) {
 		btn_was = btn;
 
 		if (pressed & PAD_TRIANGLE) orbit ^= 1;
+		if (pressed & PAD_CIRCLE)   panorama ^= 1;
 		if (pressed & PAD_SELECT)   show_stats ^= 1;
 		if (pressed & PAD_CROSS)    paused ^= 1;
 		if (orbit) {
@@ -267,7 +304,7 @@ int main(int argc, const char **argv) {
 			target = (VECTOR) { 0, -900, 0 };
 			rot    = (SVECTOR) { 180, (int16_t) orbit_angle, 0, 0 };
 			dist   = orbit_dist;
-			gte_SetGeomScreen(400);
+			focal  = 400;
 		} else {
 			/* Side-on, a little above, centred between the fighters and backing
 			 * off as they part; eased so it doesn't jerk. A long lens (narrow
@@ -282,17 +319,22 @@ int main(int argc, const char **argv) {
 			target = (VECTOR) { cam_x, -930, 0 };
 			rot    = (SVECTOR) { 60, 0, 0, 0 };
 			dist   = cam_dist;
-			gte_SetGeomScreen(700);
+			focal  = 700;
 		}
+		gte_SetGeomScreen(focal);
 		RotMatrix(&rot, &ctx.camera);
 		for (int i = 0; i < 3; i++)
 			ctx.camera.t[i] = -((ctx.camera.m[i][0] * target.vx + ctx.camera.m[i][1] * target.vy +
 				ctx.camera.m[i][2] * target.vz) >> 12) + (i == 2 ? dist : 0);
+		/* The camera's position in the world: -R^T t (for culling what faces away). */
+		ctx.eye.vx = -((ctx.camera.m[0][0] * ctx.camera.t[0] + ctx.camera.m[1][0] * ctx.camera.t[1] + ctx.camera.m[2][0] * ctx.camera.t[2]) >> 12);
+		ctx.eye.vy = -((ctx.camera.m[0][1] * ctx.camera.t[0] + ctx.camera.m[1][1] * ctx.camera.t[1] + ctx.camera.m[2][1] * ctx.camera.t[2]) >> 12);
+		ctx.eye.vz = -((ctx.camera.m[0][2] * ctx.camera.t[0] + ctx.camera.m[1][2] * ctx.camera.t[1] + ctx.camera.m[2][2] * ctx.camera.t[2]) >> 12);
 
 		t_start = VSync(1);
 		ring_polys = ring_draw(&ctx);
 		t_ring = VSync(1);
-		stage_drawn = stage_draw(&ctx);
+		stage_drawn = stage_draw(&ctx, panorama);
 		t_stage = VSync(1);
 		if (!paused)
 			fighter_update(&fighters[0], &fighters[1]);
@@ -343,33 +385,63 @@ int main(int argc, const char **argv) {
 			}
 		ctx.next_prim = prim;
 
-		static char text[256];
+		static char text[32];
 		ctx.next_prim = (uint32_t *) FntSort(&f->ot[0], ctx.next_prim, 12, 29, "P1");
 		ctx.next_prim = (uint32_t *) FntSort(&f->ot[0], ctx.next_prim, SCREEN_W - 28, 29, "P2");
 		if (round_frames < 90) {
-			sprintf(text, "ROUND %d", round);
+			*put_int(put_str(text, "ROUND "), round) = 0;
 			ctx.next_prim = (uint32_t *) FntSort(&f->ot[0], ctx.next_prim, SCREEN_W / 2 - 28, 96, text);
 		}
 
-		/* Timings, from the last frame's measurements (FntSort: FntFlush would
-		 * wait for the GPU to finish first). */
-		if (show_stats) {
-			sprintf(text,
-				"2X%d + STAGE %d/%d  %s FPS %d\n"
-				"CPU %d (RING %d STG %d F1 %d F2 %d)\n"
-				"GPU DONE %d / %d LINES",
-				per_fighter, stage_drawn + ring_polys, stage_polys + RING_CELLS * RING_CELLS,
-				orbit ? "ORBIT" : "FIGHT", fps, cpu_lines, t_ring - t_start, t_stage - t_ring,
-				t_a - t_stage, t_b - t_a, gpu_lines, FRAME_LINES);
-			ctx.next_prim = (uint32_t *) FntSort(&f->ot[0], ctx.next_prim, 8, SCREEN_H - 30, text);
-		}
+		/* The horizon: where a direction straight ahead, at infinity, lands:
+		 * the screen's centre plus focal x (rotation's row 2 / row 3, z column). */
+		int horizon = SCREEN_H / 2 + focal * ctx.camera.m[1][2] / ctx.camera.m[2][2];
+		if (panorama)
+			stage_drawn += stage_panorama(&ctx, orbit ? orbit_angle : 0, cam_x, focal, horizon, SCREEN_W);
+		/* Haze below the horizon: down to the arena wall (3D), or to the ground
+		 * beyond the ring (panorama). */
+		stage_sky(&ctx, SCREEN_W, horizon, panorama ? 64 : 40);
 
-		stage_sky(&ctx, SCREEN_W, SCREEN_H);
+		/* Timings (FntSort: FntFlush would wait for the GPU to finish first).
+		 * The text is built twice a second and sorted every frame; the
+		 * fighters' profile is averaged over that time. */
+		static char stats[320];
+		static int stats_frames;
+		if (show_stats) {
+			if (++stats_frames >= 30) {
+				const int n = stats_frames * 2146 / 8;   /* ticks per scanline, per frame */
+				char *p = stats;
+				p = put_str(p, "2X"); p = put_int(p, per_fighter);
+				p = put_str(p, panorama ? " + PANO " : " + 3D "); p = put_int(p, stage_drawn + ring_polys);
+				p = put_str(p, "/"); p = put_int(p, stage_polys + RING_CELLS * RING_CELLS);
+				p = put_str(p, orbit ? " ORBIT FPS " : " FIGHT FPS "); p = put_int(p, fps);
+				p = put_str(p, "\nCPU "); p = put_int(p, cpu_lines);
+				p = put_str(p, " (RING "); p = put_int(p, t_ring - t_start);
+				p = put_str(p, " STG "); p = put_int(p, t_stage - t_ring);
+				p = put_str(p, " F1 "); p = put_int(p, t_a - t_stage);
+				p = put_str(p, " F2 "); p = put_int(p, t_b - t_a);
+				p = put_str(p, ")\nFRAME CPU "); p = put_int(p, frame_cpu);
+				p = put_str(p, "  GPU DONE "); p = put_int(p, gpu_lines);
+				p = put_str(p, " / "); p = put_int(p, FRAME_LINES);
+				p = put_str(p, "\nFTRS: ANIM "); p = put_int(p, (int) (fighter_profile.update / n));
+				p = put_str(p, " MTX "); p = put_int(p, (int) (fighter_profile.matrix / n));
+				p = put_str(p, " XFORM "); p = put_int(p, (int) (fighter_profile.transform / n));
+				p = put_str(p, " FACES "); p = put_int(p, (int) (fighter_profile.faces / n));
+				*p = 0;
+				fighter_profile = (FighterProfile) { 0 };
+				stats_frames = 0;
+			}
+			ctx.next_prim = (uint32_t *) FntSort(&f->ot[0], ctx.next_prim, 8, SCREEN_H - 38, stats);
+		}
+		frame_cpu = VSync(1);   /* the whole frame's CPU work, overlay included */
 
 		DrawSync(0);
 		gpu_lines = VSync(1);
 		VSync(0);
 		PutDispEnv(&f->disp);
+		/* The fight camera's view is covered by sky, haze, scenery and ring: no
+		 * clearing (a full-screen fill saved). The orbit can look anywhere. */
+		f->draw.isbg = orbit;
 		PutDrawEnv(&f->draw);
 		DrawOTag(&f->ot[OT_LENGTH - 1]);
 		drawn = ctx.drawn;

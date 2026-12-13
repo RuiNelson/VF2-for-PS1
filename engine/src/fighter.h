@@ -37,8 +37,13 @@ typedef struct {
 	uint32_t *prim_end;
 	MATRIX    camera;
 	SVECTOR   light;   /* unit light direction in world space (4096 = 1.0) */
+	VECTOR    eye;     /* the camera's position in world space */
 	int       drawn;   /* polygons sorted into the OT */
 } DrawContext;
+
+/* Time spent, in system clock / 8 ticks (timer 2), summed since last cleared. */
+typedef struct { uint32_t update, matrix, transform, faces; } FighterProfile;
+extern FighterProfile fighter_profile;
 
 /* Builds the shared mesh. Returns its polygon count (quads + triangles). */
 int  fighter_mesh_init(int *quads, int *triangles);
