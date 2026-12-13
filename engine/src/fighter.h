@@ -37,7 +37,7 @@ typedef struct {
 
 
 /* Time spent, in system clock / 8 ticks (timer 2), summed since last cleared. */
-typedef struct { uint32_t update, matrix, transform, faces; } FighterProfile;
+typedef struct { uint32_t update, matrix, setup, transform, faces, caps, examined; } FighterProfile;
 extern FighterProfile fighter_profile;
 
 /* Builds the shared mesh. Returns its polygon count (quads + triangles). */

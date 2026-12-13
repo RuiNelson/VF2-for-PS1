@@ -31,15 +31,19 @@ void stats_draw(Stats *s, DrawContext *ctx, const StatsScene *scene) {
 		p = put_str(p, ")\nFRAME CPU "); p = put_int(p, m[MARK_FRAME]);
 		p = put_str(p, "  GPU DONE "); p = put_int(p, s->gpu_done);
 		p = put_str(p, " / "); p = put_int(p, FRAME_LINES);
-		p = put_str(p, "\nFTRS: ANIM "); p = put_int(p, (int) (fighter_profile.update / n));
+		p = put_str(p, "\nANIM "); p = put_int(p, (int) (fighter_profile.update / n));
 		p = put_str(p, " MTX "); p = put_int(p, (int) (fighter_profile.matrix / n));
-		p = put_str(p, " XFORM "); p = put_int(p, (int) (fighter_profile.transform / n));
-		p = put_str(p, " FACES "); p = put_int(p, (int) (fighter_profile.faces / n));
+		p = put_str(p, " SET "); p = put_int(p, (int) (fighter_profile.setup / n));
+		p = put_str(p, " XF "); p = put_int(p, (int) (fighter_profile.transform / n));
+		p = put_str(p, " COL "); p = put_int(p, (int) (fighter_profile.faces / n));
+		p = put_str(p, " CAP "); p = put_int(p, (int) (fighter_profile.caps / n));
+		p = put_str(p, "\nQUADS SEEN "); p = put_int(p, (int) (fighter_profile.examined / (uint32_t) s->since_text));
+		p = put_str(p, " DRAWN "); p = put_int(p, s->drawn);
 		*p = 0;
 		fighter_profile = (FighterProfile) { 0 };
 		s->since_text = 0;
 	}
-	ctx->next_prim = (uint32_t *) FntSort(&ctx->ot[0], ctx->next_prim, 8, SCREEN_H - 38, s->text);
+	ctx->next_prim = (uint32_t *) FntSort(&ctx->ot[0], ctx->next_prim, 8, SCREEN_H - 46, s->text);
 }
 
 void stats_frame_done(Stats *s, int gpu_done) {

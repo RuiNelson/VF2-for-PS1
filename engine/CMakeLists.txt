@@ -8,7 +8,7 @@ project(
 	DESCRIPTION "Virtua Fighter 2 PS1 port (PoC, BYO-ROM)"
 )
 
-psn00bsdk_add_executable(vf2ps1 GPREL
+set(VF2_SOURCES
 	src/main.c
 	src/gfx.c
 	src/input.c
@@ -22,6 +22,12 @@ psn00bsdk_add_executable(vf2ps1 GPREL
 	src/hud.c
 	src/stats.c
 )
+
+psn00bsdk_add_executable(vf2ps1 GPREL ${VF2_SOURCES})
+
+# Our own code at -O3 in release builds. The SDK adds -O2 to every target's options; options set on the
+# sources come after those, so these win.
+set_source_files_properties(${VF2_SOURCES} PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:-O3>")
 set_target_properties(vf2ps1 PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
 target_compile_options(vf2ps1 PRIVATE -Wall -Wextra)
 

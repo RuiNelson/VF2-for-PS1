@@ -15,6 +15,7 @@ typedef struct {
 	int  mark[N_MARKS];   /* this frame's marks */
 	int  gpu_done;        /* when the GPU finished the frame before */
 	int  fps, frames, last_second, since_text;
+	int  drawn;           /* fighters' polygons drawn, last frame */
 	char text[320];
 } Stats;
 

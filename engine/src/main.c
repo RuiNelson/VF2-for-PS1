@@ -110,6 +110,7 @@ int main(int argc, const char **argv) {
 			};
 			stats_draw(&stats, ctx, &scene);
 		}
+		stats.drawn = ctx->drawn;
 		stats_mark(&stats, MARK_FRAME);
 
 		/* The fight camera's screen is all covered (sky, haze, scenery, ring);

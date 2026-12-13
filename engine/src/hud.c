@@ -58,7 +58,7 @@ void hud_draw(DrawContext *ctx, const Match *m) {
 	prim = (uint32_t *) FntSort(slot, prim, 12, BAR_Y + 15, "P1");
 	prim = (uint32_t *) FntSort(slot, prim, SCREEN_W - 28, BAR_Y + 15, "P2");
 	if (m->round_frames < 90) {
-		char text[16];
+		char text[24];   /* "ROUND " and any int */
 		*put_int(put_str(text, "ROUND "), m->round) = 0;
 		prim = (uint32_t *) FntSort(slot, prim, SCREEN_W / 2 - 28, 96, text);
 	}
