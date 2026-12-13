@@ -1,0 +1,23 @@
+# VF2-for-PS1: PS1 engine (PSn00bSDK)
+cmake_minimum_required(VERSION 3.21)
+
+project(
+	VF2PS1
+	LANGUAGES   C ASM
+	VERSION     0.0.1
+	DESCRIPTION "Virtua Fighter 2 PS1 port (PoC, BYO-ROM)"
+)
+
+psn00bsdk_add_executable(vf2ps1 GPREL
+	src/main.c
+)
+target_compile_options(vf2ps1 PRIVATE -Wall -Wextra)
+
+# CD image (.bin/.cue). Assets and CD-DA tracks generated from the user's ROM
+# are added here later (see iso.xml).
+psn00bsdk_add_cd_image(
+	iso
+	vf2ps1
+	iso.xml
+	DEPENDS vf2ps1 system.cnf
+)

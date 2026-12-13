@@ -1,0 +1,12 @@
+# Build outputs (contain data derived from the user's ROM: never commit)
+build/
+engine/build/
+tools/**/build/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# macOS
+.DS_Store

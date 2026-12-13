@@ -1,0 +1,6 @@
+[submodule "extern/vf2-recomp"]
+	path = extern/vf2-recomp
+	url = https://github.com/RuiNelson/vf2-recomp.git
+[submodule "extern/PSn00bSDK"]
+	path = extern/PSn00bSDK
+	url = https://github.com/Lameguy64/PSn00bSDK.git

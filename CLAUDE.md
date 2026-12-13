@@ -1,0 +1,52 @@
+# CLAUDE.md
+
+Guidance for Claude Code (and other contributors) working in this repository.
+
+## Project
+
+An experimental, non-commercial proof-of-concept port of Virtua Fighter 2 (arcade, Sega Model 2A) to the
+PlayStation 1, with 1P vs CPU and 2P (PvP) modes. See [README.md](README.md) for the layout and build steps.
+
+- **The PS1 engine is written by hand** in C on PSn00bSDK (`engine/`). The arcade code is studied for
+  *behaviour* (frame data, state machines, hitboxes, AI, data formats), which is documented in `docs/` and then
+  reimplemented for the PS1. Do not translate i960 code line by line.
+- **`extern/vf2-recomp`** (the user's fork) is a reference and extraction lab, not part of the PS1 build. Its
+  online play, random fighters, netplay, i18n, GPU renderers and SDL host are out of scope.
+- **Audio:** sound effects play on the SPU (ADPCM); BGM is CD-DA (Red Book). The disc cannot be read while CD-DA
+  plays, so a fight must be fully loaded before its music starts.
+
+## Legal: BYO-ROM
+
+- Never commit ROMs, files extracted from them, or anything generated from them (models, textures, samples, WAVs,
+  disc images). The user's `vf2.zip` lives in `OriginalROM/`; generated output goes to `build/`. Both are ignored.
+- Tools may hold addresses, offsets and format descriptions, but no bytes copied from the ROM.
+- Files taken from MAME (through vf2-recomp) keep their own licence and copyright lines. Keep GPL code out of the
+  PS1 engine.
+
+## Hardware constraints to design around
+
+R3000A at 33.8 MHz with **no FPU** (use fixed point and the GTE), 2 MB RAM, 1 MB VRAM, 512 KB SPU RAM, no
+z-buffer (ordering tables), affine texture mapping. Target 60 fps in fights.
+
+## Building
+
+```bash
+cd engine
+cmake --preset default
+cmake --build build
+```
+
+Needs the `mipsel-none-elf` toolchain and PSn00bSDK installed, with `PSN00BSDK_LIBS` set. Test in pcsx-redux or
+DuckStation (not MAME-based emulators).
+
+## Conventions
+
+- **Language:** everything in the repo is in English: docs, code comments, strings, commit messages. (Chat with
+  the user may be in Portuguese.)
+- **Commits:** use [Conventional Commits](https://www.conventionalcommits.org/):
+  `<type>(<optional scope>): <description>`, imperative mood, lower case, no trailing full stop.
+  - Types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `style`, `revert`.
+  - Scopes: `engine`, `extract`, `bgm`, `docs`, `iso`, `deps` (submodules).
+  - Breaking changes: `!` after the type/scope, and a `BREAKING CHANGE:` footer.
+  - Examples: `feat(engine): read both controller ports`, `build(deps): pin PSn00bSDK to v0.24`.
+- **C style:** C17 (GNU), tabs for indentation, `snake_case` names, `-Wall -Wextra` clean.
