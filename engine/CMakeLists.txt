@@ -11,6 +11,7 @@ project(
 psn00bsdk_add_executable(vf2ps1 GPREL
 	src/main.c
 )
+set_target_properties(vf2ps1 PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
 target_compile_options(vf2ps1 PRIVATE -Wall -Wextra)
 
 # CD image (.bin/.cue). Assets and CD-DA tracks generated from the user's ROM
