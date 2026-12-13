@@ -1,6 +1,7 @@
 # Build outputs (contain data derived from the user's ROM: never commit)
 build/
 engine/build/
+engine/build-release/
 tools/**/build/
 
 # Python

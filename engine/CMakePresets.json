@@ -1,22 +1,50 @@
 {
 	"version": 3,
-	"cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+	"cmakeMinimumRequired": {
+		"major": 3,
+		"minor": 21,
+		"patch": 0
+	},
 	"configurePresets": [
 		{
-			"name":          "default",
-			"displayName":   "PS1 (PSn00bSDK)",
-			"generator":     "Ninja",
+			"name": "default",
+			"displayName": "PS1 (PSn00bSDK)",
+			"generator": "Ninja",
 			"toolchainFile": "$env{PSN00BSDK_LIBS}/cmake/sdk.cmake",
-			"binaryDir":     "${sourceDir}/build",
+			"binaryDir": "${sourceDir}/build",
 			"cacheVariables": {
 				"CMAKE_BUILD_TYPE": "Debug",
-				"PSN00BSDK_TC":     "",
+				"PSN00BSDK_TC": "",
 				"PSN00BSDK_TARGET": "mipsel-none-elf"
 			},
-			"warnings": { "dev": false }
+			"warnings": {
+				"dev": false
+			}
+		},
+		{
+			"name": "release",
+			"displayName": "PS1 (PSn00bSDK), optimised",
+			"generator": "Ninja",
+			"toolchainFile": "$env{PSN00BSDK_LIBS}/cmake/sdk.cmake",
+			"binaryDir": "${sourceDir}/build-release",
+			"cacheVariables": {
+				"CMAKE_BUILD_TYPE": "Release",
+				"PSN00BSDK_TC": "",
+				"PSN00BSDK_TARGET": "mipsel-none-elf"
+			},
+			"warnings": {
+				"dev": false
+			}
 		}
 	],
 	"buildPresets": [
-		{ "name": "default", "configurePreset": "default" }
+		{
+			"name": "default",
+			"configurePreset": "default"
+		},
+		{
+			"name": "release",
+			"configurePreset": "release"
+		}
 	]
 }
