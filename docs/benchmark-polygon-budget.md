@@ -186,6 +186,30 @@ Moves and AI cost almost nothing, but the drawing left only 6–14% of the CPU f
 
 That leaves about 24–31% of the CPU for the game itself.
 
+## Compilers: GCC against LLVM
+
+The same engine, built with GCC 15.2 and with clang 23 (LLVM), measured in the same scene (2D panorama, fight
+camera, 60 fps):
+
+| Compiler | Frame done (of 263) | Fighters' faces | Executable |
+| --- | --- | --- | --- |
+| GCC 15.2, -O2 | ~182 | 100 | 44 KB |
+| clang 23, -O2 | ~183 | 101 | 48 KB |
+| clang 23, -O3 | **~179** | 97 | 58 KB |
+
+LLVM produces working PS1 code (MIPS I, with load delay slots handled), but it is no faster at -O2 and only
+1–2% faster at -O3, for a 30% bigger executable. As the profile showed, the time goes into memory traffic,
+which no compiler removes. GCC stays the default; clang is a second opinion.
+
+Getting there needed, in our PSn00bSDK fork:
+
+- **Numeric register names** in the GTE macros' clobber lists.
+- **Assembler macros** standing in for `ctc2`, `cfc2` and `cop2`, which LLVM's assembler refuses for MIPS I.
+- **An `elf2x` fix:** it converted a `GNU_STACK` program header as if it were code at address 0.
+
+It also needed **`-mno-check-zero-division`** for clang. Its division-by-zero check uses `teq`, a MIPS II
+instruction the R3000 doesn't have, so the first division crashed the program at start-up.
+
 ## What this does not cover yet
 
 - **Real textures.** The generated textures have the arcade's share and size, but not its mipmaps or texture

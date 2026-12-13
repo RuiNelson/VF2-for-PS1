@@ -24,6 +24,20 @@ Controls (player 1):
 | Select | shows or hides the timings overlay |
 | Cross | pauses the fighters |
 
+### Building with clang (optional)
+
+GCC is the default and what the presets use. clang (LLVM) also builds a working engine with our PSn00bSDK
+fork; its code runs about as fast (see the benchmark's compiler comparison). To compile a file with it, use
+these flags:
+
+```text
+--target=mipsel-none-elf -march=mips1 -mabi=32 -msoft-float -mno-abicalls -fno-pic -G0
+-mno-check-zero-division -ffreestanding -fno-builtin -fdata-sections -ffunction-sections -fsigned-char
+```
+
+Then link with GCC's command as the presets do. `-mno-check-zero-division` is required: clang's check uses
+`teq`, which the R3000 doesn't have.
+
 ## Modules
 
 Each module has one job and a small header. Headers say what a module does and how to call it; the `.c`
