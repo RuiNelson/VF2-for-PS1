@@ -12,7 +12,7 @@ PlayStation 1: 1 player vs computer and 2 players (PvP).
 | Folder | Contents |
 | --- | --- |
 | `OriginalROM/` | Your `vf2.zip` (ignored by git) |
-| `engine/` | PS1 engine, written by hand in C on PSn00bSDK |
+| `engine/` | PS1 engine, written by hand in C on PSn00bSDK (modules and conventions: `engine/README.md`) |
 | `tools/extract/` | PC pipeline: `vf2.zip` → models, textures, animations and samples for the PS1 |
 | `tools/bgm/` | BGM render (SCSP) to WAV → CD-DA tracks |
 | `docs/` | The game's behaviour, documented from the arcade code (frame data, states, AI) |

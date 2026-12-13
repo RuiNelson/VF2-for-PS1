@@ -166,6 +166,26 @@ All of this costs about **2–3 scanlines a frame** for both fighters.
 
 Within the fighters: faces about 145 lines, vertex transform 35, matrices 18, moves and AI 2–3.
 
+## Freeing CPU time for the game
+
+Moves and AI cost almost nothing, but the drawing left only 6–14% of the CPU for the rest of a real game
+(fight logic, AI, sound driver). Two further changes, with the engine split into modules
+(`engine/README.md`):
+
+- **Pre-built GPU packets for the fighters.** Every face has its own packet, one set per frame buffer. What
+  never changes (texture coordinates, palette, texture page) is written once at start-up. Each frame writes
+  only the OT link, the colour and the four screen positions: 6 words of a textured quad's 10, and no
+  per-frame primitive room is used.
+- **One map for the scratchpad.** Each user's layout is checked at compile time. This caught the ring's
+  per-vertex flags overflowing it; they now live in RAM.
+
+| Scenery | Frame done (of 263) | CPU used | Fighters (each) | Frame rate |
+| --- | --- | --- | --- | --- |
+| 2D panorama | ~226 → **~182** | 86% → **69%** | ~102 → ~79 | 60 |
+| 3D stage | ~247 → **~200** | 94% → **76%** | ~100 → ~78 | 60 |
+
+That leaves about 24–31% of the CPU for the game itself.
+
 ## What this does not cover yet
 
 - **Real textures.** The generated textures have the arcade's share and size, but not its mipmaps or texture

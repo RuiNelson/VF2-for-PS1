@@ -60,3 +60,10 @@ DuckStation (not MAME-based emulators).
   was tested as far as possible), commit it straight away. One commit per logical change; do not commit
   half-finished or broken work. Pushing still needs the user's go-ahead.
 - **C style:** C17 (GNU), tabs for indentation, `snake_case` names, `-Wall -Wextra` clean.
+- **Engine structure** (see [engine/README.md](engine/README.md)): one job per module, a small header that
+  says what it does. `main.c` only starts up and runs the frame in order. Shared measures go in `world.h`,
+  VRAM areas in `vram.h`, scratchpad use follows `scratch.h` (each layout checked by a `_Static_assert`). No
+  magic numbers repeated between modules.
+- **Performance:** 60 fps is a requirement. Measure with the timings overlay before and after a change,
+  release preset, in DuckStation (and on hardware when possible). In per-polygon code, avoid main RAM reads,
+  `sprintf` and anything that waits for the GPU.
