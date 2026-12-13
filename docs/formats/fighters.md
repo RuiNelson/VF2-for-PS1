@@ -71,7 +71,7 @@ as the fighter's size: 0.32 for Pai and Sarah, 0.37, 0.40 for Wolf and Jeffry. T
 skeleton; the upper body and arms differ.
 
 In every limb the bone runs along the part's own +X, and y and z are zero. Only the offsets are here: the rotation
-of each part against its parent comes from the moves' data, which is not decoded yet. The parts' own axes don't
+of each part against its parent comes from the motion data ([motions.md](motions.md)). The parts' own axes don't
 all agree (the head and feet are modelled turned against the limbs), so a pose with no rotations is not a rest pose.
 
 Checked against the geometry, for the 11 fighters and both costumes: every joint lies inside its parent part,
@@ -152,6 +152,6 @@ stand-ins have 1216 polygons each, so the real fighters are up to about 140 more
 
 ## Not done yet
 
-- The moves' data: the rotation of each joint, frame by frame. Until it is decoded, each part is extracted in its
-  own space. The moves are bytecode programs (the table at 0x0200D34C, unaligned), not plain keyframes.
-- Texels: the UVs and texture rectangles are known, but not where the game loads the texels from.
+- Posing the parts: the motion data is decoded ([motions.md](motions.md)), but some joints go through TGP
+  functions that aren't read yet.
+- Texels: the archive they come from is in [texture-archive.md](texture-archive.md); its compression isn't decoded yet.

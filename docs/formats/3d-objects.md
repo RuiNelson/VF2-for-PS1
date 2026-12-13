@@ -161,8 +161,8 @@ texel  = (word >> shift) & 0xF
 ```
 
 A 2×2 block of texels shares one 16-bit unit. The texture ROM holds the points and headers, not the texels.
-**The game uploads texels into texture RAM at run time** (per stage and per fighter), so their source in the
-data ROMs, and any packing, is still to be found.
+**The game uploads texels into texture RAM at run time** (per stage and per fighter), from an archive in the
+data ROM: see [texture-archive.md](texture-archive.md).
 
 ## Colour
 

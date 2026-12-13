@@ -25,7 +25,7 @@ All regions are little-endian 32-bit words, as the i960 (little-endian) sees the
 | `video_unk` | 2 MB | 3 byte lanes of 0x000000–0x1FFFFF | video board, use unknown |
 
 Texels are not in any of these as such: the game uploads them into texture RAM at run time (per stage, per
-fighter). Where it takes them from is still to be found (see [formats/3d-objects.md](formats/3d-objects.md)).
+fighter), from an archive in `main_data` at 0x300000 (see [formats/texture-archive.md](formats/texture-archive.md)).
 
 ## Files
 
