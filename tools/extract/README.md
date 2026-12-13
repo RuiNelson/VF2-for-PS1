@@ -7,4 +7,11 @@ PC tools that read `OriginalROM/vf2.zip` and write PS1-format assets to `build/a
 - animations, move tables and hitboxes;
 - sound samples → SPU ADPCM (via `psxavenc`).
 
-To do.
+Written so far:
+
+- `romset.py`: rebuilds the board's memory regions into `build/regions/` (see `docs/rom-map.md`).
+- `fighters.py`: extracts each fighter's models (body parts at three distances, face frames, hand poses, what
+  swings) as OBJ into `build/models/fighters/`, and counts their polygons (see `docs/formats/fighters.md`).
+  Pass `--costume 2` for the second costumes.
+
+The rest is to do.
