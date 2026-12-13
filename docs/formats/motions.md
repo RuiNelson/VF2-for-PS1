@@ -73,7 +73,9 @@ sent to the TGP:
 
 - kind 5, function 0x31: previous value, next value, t − t₀, t₁ − t₀ → a linear blend;
 - kind 6, function 0x32: t₁ − t₀, t − t₀, previous value, next value, previous key's out tangent, next key's
-  in tangent → a cubic Hermite.
+  in tangent → a cubic Hermite. With h = t₁ − t₀ and x = (t − t₀) / h the result is
+  (2x³ − 3x² + 1)·v₀ + (−2x³ + 3x²)·v₁ + (x³ − 2x² + x)·(h / 30)·out₀ + (x³ − x²)·(h / 30)·in₁: **the tangents are per
+  30 frames** (1/30 is the word at 0x0D of the TGP's program). Found by running the program (`tools/analysis/tgp_emu.py`).
 
 Setting a motion up (0x26EF0) fills the side's motion buffer: +78C the 60 kinds, +784 the key counts, +788 the
 times, +780 the values. The 60 sampled values land in a buffer of 20 triples, then at the motion buffer's +690.
@@ -84,20 +86,22 @@ Channels 0–35 (triples 0–11) are **angles**: the float is converted to an in
 (65536 per turn). Channels 36–59 (triples 12–19) stay floats. When bit 6 of the block's first word is set, some
 angle channels are negated after sampling (0x28AF8), which looks like a mirror; which case sets it isn't checked.
 
-Where the angle triples go (0x2859C, slot table at 0x29714):
+Where the triples go (the code at 0x2859C, after the 60 values are sampled and the angles turned to s16):
 
-| Triples | Block offset | Joint |
+| Triples | Block offset | What |
 | --- | --- | --- |
 | 0 | +15A | near hand (part 5) |
 | 1 | +168 | far hand (part 8) |
 | 2 | +17C | foot A (part 12) |
 | 3 | +18A | foot B (part 15) |
-| 4 | +140 | (+140–144) |
+| 4 | +140 | read by the limb pass (below) |
 | 5–11 | +BA8 + 6 × (t − 5) | among them the head (+BAE) and the pelvis (+BC0) |
+| 12 | +80 | the root's offset from the position: three floats, in the world's axes (the hips' height is the second) |
+| 13–19 | +B00 + 12 × (t − 13) | seven float triples: the targets of the limb pass and the body |
 
-Triples 12–19 (floats) aren't placed yet. The joints that take no Euler angles of their own are the ones the
-pose builder hands to TGP function 0x69 (next section), so these floats are probably the limbs' targets (hand
-and foot positions, then a two-bone solve). **This is a guess, not checked.**
+The slot table at 0x29714 lists 12 offsets; only its first four are used by this code. The other slots the pose builder
+reads (+146…+157, +19A…+19F) belong to the fight code, which aims the body and head at the opponent with them; a
+motion's pose is without them. A few are constants of the fighter (+172, +190, +192).
 
 ## The pose builder (0x16504–0x1769C)
 
@@ -119,17 +123,59 @@ function 6, for example). Per part, in hierarchy order:
 | 13, 14 leg B | vectors 12, 13 | function 0x69 | +290, +29C |
 | 15 foot B | vector 14 | function 0x11, then +18E, +18C, +18A, +BFC, +BFA, +BFE | +2A8 |
 
-Single-axis rotations are TGP functions 0x6C, 0x6D and 0x6E (one s16 angle each, through buffer RAM at
-0x90E000). Functions 1 and 2 bracket the arms and legs (they look like push and pop of the matrix stack).
+## The TGP's side (decoded: `tools/analysis/tgp_dis.py`, run by `tgp_emu.py`)
 
-Function 0x69 takes an address in the TGP's memory, 0x3A00 + 12 × part for side 0 and 0x3B00 + 12 × part for
-side 1, plus the heading. What it does there needs the TGP's own program (`copro_tgp_tables`), which isn't read
-yet.
+The TGP keeps a stack of matrices in its data RAM, each 12 words: a 3 × 3 rotation stored column by column
+(word 3·j + i is row i of column j), then the position. A part's world matrix is `world = Σ column_j · v_j + position`.
+The functions the pose builder uses (the command word is `fn << 23 | fn << 8 | fn`):
+
+| Function | Arguments | What |
+| --- | --- | --- |
+| 0x01, 0x02 | | push a copy, pop |
+| 0x06 | 3 floats | move the position by R · v |
+| 0x0F | | read back the position (3 floats): the joint's world position (the block's +1F4 + 12 × part) |
+| 0x11 | 9 floats | replace the rotation |
+| 0x35 | side, offset | store the matrix into the part's slot (side 0: word 0x20 + offset of RAM 1, side 1: 0xE0 + offset) |
+| 0x3F | 3 angles | rotate by three angles in turn |
+| 0x6C, 0x6D, 0x6E | angle from the ring | rotate about X, Y, Z: the angle is the next word of the ring at 0x90E000 (64 words), which the i960 writes just before |
+| 0x67, 0x68 | buffer word | store the matrix to, or load it from, buffer RAM |
+| 0x69 | table entry, angle | the rotation of a limb-table entry turned by the angle about its third vector (the pose builder passes the heading) |
+| 0x6B | 17 words | the limb solve (below) |
+
+**The slots are the pose**: after the main pass the 16 part matrices are in the TGP's slots, and nothing else is
+needed to draw the fighter.
+
+**The limb pass** runs first. For each arm and leg the i960 sends function 0x6B: the joint's offset (3 floats), six
+angles, a target (3 floats, from the block's +B00…), the two bone lengths and the buffer addresses of two table entries.
+The TGP builds the limb's frame, solves the two-bone chain to the target, and writes two 12-word entries (the upper
+and lower bone: three orthonormal vectors, the second pair sharing the hinge axis, then the joint position) at
+0x3A00 + 12 × part for side 0 and 0x3B00 + 12 × part for side 1. Hips and chest get entries from function 0x67.
+
+**The main pass** (0x16504–0x175F4) then goes part by part: translate by the skeleton's vector (function 0x06), apply
+the table entry through 0x69 for the hips, chest, upper arms, forearms, thighs and shins, or the Euler angles of the
+part's slots (0x3F and the ring rotations) for the head, hands, torso and feet; store (0x35) and read back (0x0F).
+Hands and feet start from the root's rotation (function 0x11 with the matrix read back after the heading), so they
+do not follow the limb above them.
+
+## Checked against the machine
+
+`tools/analysis/tgp_emu.py` runs the TGP's program. `tools/oracle/replay_check.py` starts it from the real machine's
+own state at the start of frames of a fight, feeds it what the i960 sent, and compares every word it answers and the
+limb tables it leaves: all match to the bit (function 0x4A, a polygon list read from buffer RAM that the i960 writes
+elsewhere, is not replayed; no pose uses it).
+
+`tools/oracle/pose_bake.py` gets a whole pose from the game itself: it writes a motion's sampled channels into the
+block just after the evaluator's own placement (pc 0x28634), clears what the fight code adds, lets the pose builder
+and the TGP run, and reads the 16 slots. Two bakes at different moments of a fight are bit-identical, which is the
+test that nothing of the fight leaks in.
 
 ## Still to do
 
-- The TGP functions 0x11, 0x3F and 0x69, and which axis 0x6C–0x6E turn about. The MB86234 program in the
-  `copro_tgp_tables` region holds the answer.
-- Triples 12–19 and channel kinds 0–2.
+- The i960's side of the pose builder written out as behaviour (the prepass at 0x27C00–0x28180 and its helper at
+  0x2901C: what it computes for the hips and chest, and the fight code's aim, which a plain motion does without). The
+  baked poses are the test vectors for it.
+- The limb solve (function 0x6B, 0x73E–0x888 in the TGP's program) as formulas: the poses it makes are all in
+  `build/poses`.
+- Channel kinds 0–2, which a motion leaves to other code, and the mirror flag (bit 6 of the block's first word).
 - The move programs at 0x0200D34C (frame data, hit boxes, which motion they play and how fast). They are
   documented separately once read.
