@@ -56,7 +56,8 @@ the fighter, mirrors it, adjusts the root's height), and the three channel kinds
 
 ## Files
 
-- `serve.py`: the HTTP server. `/api/model` returns a fighter's parts, skeleton and hierarchy; `/api/motion` returns
+- `serve.py`: the HTTP server. `/api/motions` lists every motion with its length and whether its arcade pose is baked
+  (the page's motion drop-down); `/api/model` returns a fighter's parts, skeleton and hierarchy; `/api/motion` returns
   every frame's 16 part matrices and the channel values. Reuses `tools/extract/fighters.py`.
 - `pose.py`: the motion decoder (table at `0x02120008`, kinds 4-6, linear and Hermite keys), the skeleton, the rest pose
   and the reader of baked poses. Also runs on its own:

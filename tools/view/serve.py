@@ -10,6 +10,7 @@ Endpoints:
     /                                  the viewer
     /api/fighters                      the fighters' names and levels
     /api/model?fighter=&level=         the parts' triangles, the skeleton, and what swings from what
+    /api/motions?fighter=              every motion's number, length and whether its arcade pose is baked
     /api/motion?fighter=&motion=&mode=         every frame's part matrices (mode arcade: the poses the arcade makes,
                                                read from build/poses; rest: the parts as modelled) and the channels
 """
@@ -60,7 +61,8 @@ def model(fighter, level):
         g = fighters.decode(r, m)
         if not g:
             continue
-        parts.append({"name": fighters.PARTS[slot], "slot": slot, "worn": False, "triangles": triangles(g)})
+        parts.append({"name": fighters.PARTS[slot], "slot": slot, "worn": False, "triangles": triangles(g),
+                      "quads": quads(g)})
     for i, w in enumerate(f.worn):
         m = w[level]
         if not fighters.is_model(m):
@@ -70,7 +72,7 @@ def model(fighter, level):
             continue
         slot = w["slot"] if 0 <= w["slot"] < 16 else 0
         parts.append({"name": f"worn{i:02d}_from_{fighters.PARTS[slot]}", "slot": slot, "worn": True,
-                      "triangles": triangles(g)})
+                      "triangles": triangles(g), "quads": quads(g)})
     return {
         "fighter": fighter,
         "level": level,
@@ -82,6 +84,11 @@ def model(fighter, level):
     }
 
 
+def quads(g):
+    """How many of a model's polygons are quads (triangles() splits each into two)."""
+    return sum(len(poly["v"]) == 4 for poly in g["polys"])
+
+
 def triangles(g):
     """A model's polygons as one flat list of triangle corners: [x, y, z, ...] for GL_TRIANGLES."""
     out = []
@@ -91,6 +98,14 @@ def triangles(g):
         for c in corners:
             out.extend(c)
     return out
+
+
+def motion_list(fighter):
+    """Every motion's number and length, and whether the arcade's pose for it is baked for this fighter."""
+    r = rom()
+    path = os.path.join(ROOT, "build", "poses", fighter + ".pbk")
+    have = set(baked(fighter).index) if os.path.exists(path) else set()
+    return [{"n": n, "frames": pose.Motion(r.data, n).frames, "baked": n in have} for n in range(1, 1360)]
 
 
 class NotBaked(Exception):
@@ -177,6 +192,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send({"names": list(fighters.NAMES), "levels": list(LEVELS)})
             elif url.path == "/api/model":
                 self.send(model(q.get("fighter", "akira"), q.get("level", "near")))
+            elif url.path == "/api/motions":
+                self.send(motion_list(q.get("fighter", "akira")))
             elif url.path == "/api/motion":
                 self.send(motion_request(q.get("fighter", "akira"), int(q.get("motion", 1)), q.get("mode", "arcade")))
             else:
