@@ -11,7 +11,7 @@ objs=$(ls "$fork"/build/obj/src/machine/*.o "$fork"/build/obj/src/host/romset.o 
 	"$fork"/build/obj/src/host/stb_image_impl.o "$fork"/build/obj/src/core/*.o "$fork"/build/obj/src/rec/*.o \
 	"$fork"/build/obj/third_party/mame/i960/*.o "$fork"/build/obj/third_party/mame/m68000/*.o \
 	"$fork"/build/obj/third_party/sljit/*.o)
-for tool in pose_probe; do
+for tool in pose_probe pose_bake; do
 	c++ -std=c++20 -O2 -Wall -Wno-unused-variable -I"$fork/src/core/shim_include" \
 		"$here/$tool.cpp" $objs -o "$root/build/oracle/$tool" -lz
 done

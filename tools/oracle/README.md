@@ -24,6 +24,12 @@ python3 tools/oracle/replay_check.py build/oracle/probe/f02*.bin
   what the i960 sent, and compares every word it answers with what the machine answered, plus the limb tables it
   leaves in buffer RAM. 20 frames of a fight: all the pose functions match to the bit. The exception is function
   0x4A, which reads a model's polygon list from buffer RAM that the i960 writes outside the ring; no pose uses it.
-- `build.sh`: builds the probe from the fork's objects (`make` in the fork builds its own first).
+- `pose_bake.cpp` and `pose_bake.py`: have the arcade pose a fighter for any motion. The fork's machine runs a fight; at
+  the evaluator's placement step (pc 0x28634) the tool writes in the channels `tools/view/pose.py` sampled, plus a
+  position and heading, and clears what the fight code adds on its own (flags, the aim at the opponent, the
+  adjustments); the game's own pose builder and TGP do the rest, and the 16 parts' matrices are read from the TGP. Two
+  bakes at different moments of a fight are bit-identical. `python3 tools/oracle/pose_bake.py --fighter pai` bakes
+  every motion of a fighter into `build/poses/pai.pbk` (about 7 minutes); `--motions 1-40` for a few.
+- `build.sh`: builds the tools from the fork's objects (`make` in the fork builds its own first).
 
 The scripts are the fork's (`extern/vf2-recomp/tools/scripts`); more can be written for other fighters and moves.
