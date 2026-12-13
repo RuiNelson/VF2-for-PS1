@@ -103,7 +103,8 @@ class Motion:
             if self.kind[c] in (5, 6):
                 self.keys[c] = data[at]
                 at += 1
-        at = (at + 3) // 4 * 4    # padding is relative to the motion's own start
+        start = p - 0x02000000
+        at = start + (at - start + 3) // 4 * 4    # padding is relative to the motion's own start
         self.time = {}
         for c in range(60):
             if self.kind[c] in (5, 6):
