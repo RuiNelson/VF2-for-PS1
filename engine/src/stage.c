@@ -9,7 +9,7 @@
 
 /* Ground level around the ring: the ring is a platform, its top at y = 0. */
 #define GROUND   300
-#define RING     2600
+#define RING     5000
 
 typedef struct {
 	uint16_t v[4];
@@ -216,39 +216,39 @@ int stage_init(int vram_x, int clut_y) {
 	end_object();
 
 	/* The arena's ground, around the platform: four slabs, each a grid. */
-	const int G = 9000;
+	const int G = 15000;
 	begin_object();
-	add_grid((int[]) { -G, GROUND, -G }, (int[]) { 2 * G, 0, 0 }, (int[]) { 0, 0, G - RING }, 8, 3, (int[]) { 0, -4096, 0 }, 120, 100, 80, T_NONE);
-	add_grid((int[]) { -G, GROUND, RING }, (int[]) { 2 * G, 0, 0 }, (int[]) { 0, 0, G - RING }, 8, 3, (int[]) { 0, -4096, 0 }, 120, 100, 80, T_NONE);
+	add_grid((int[]) { -G, GROUND, -G }, (int[]) { 2 * G, 0, 0 }, (int[]) { 0, 0, G - RING }, 10, 4, (int[]) { 0, -4096, 0 }, 120, 100, 80, T_NONE);
+	add_grid((int[]) { -G, GROUND, RING }, (int[]) { 2 * G, 0, 0 }, (int[]) { 0, 0, G - RING }, 10, 4, (int[]) { 0, -4096, 0 }, 120, 100, 80, T_NONE);
 	add_grid((int[]) { -G, GROUND, -RING }, (int[]) { G - RING, 0, 0 }, (int[]) { 0, 0, 2 * RING }, 3, 3, (int[]) { 0, -4096, 0 }, 112, 94, 76, T_NONE);
 	add_grid((int[]) { RING, GROUND, -RING }, (int[]) { G - RING, 0, 0 }, (int[]) { 0, 0, 2 * RING }, 3, 3, (int[]) { 0, -4096, 0 }, 112, 94, 76, T_NONE);
 	end_object();
 
 	/* Four stone pillars at the ring's corners. */
 	for (int i = 0; i < 4; i++) {
-		int x = (i & 1) ? 3400 : -3900, z = (i & 2) ? 3400 : -3900;
+		int x = (i & 1) ? RING + 400 : -RING - 900, z = (i & 2) ? RING + 400 : -RING - 900;
 		add_box(x, z, x + 500, z + 500, GROUND - 3200, GROUND, 4, 160, 140, 120, T_STONE);
 	}
 
 	/* The arena wall, all round, facing in. */
-	const int W = G, top = GROUND - 2600;
+	const int W = G, top = GROUND - 1800;   /* low: a long lens magnifies the background */
 	begin_object();
-	add_grid((int[]) { -W, top, -W }, (int[]) { 2 * W, 0, 0 }, (int[]) { 0, 2600, 0 }, 8, 3, (int[]) { 0, 0, 4096 }, 150, 130, 110, T_STONE);
+	add_grid((int[]) { -W, top, -W }, (int[]) { 2 * W, 0, 0 }, (int[]) { 0, 1800, 0 }, 10, 2, (int[]) { 0, 0, 4096 }, 150, 130, 110, T_STONE);
 	end_object();
 	begin_object();
-	add_grid((int[]) { -W, top, W }, (int[]) { 2 * W, 0, 0 }, (int[]) { 0, 2600, 0 }, 8, 3, (int[]) { 0, 0, -4096 }, 150, 130, 110, T_STONE);
+	add_grid((int[]) { -W, top, W }, (int[]) { 2 * W, 0, 0 }, (int[]) { 0, 1800, 0 }, 10, 2, (int[]) { 0, 0, -4096 }, 150, 130, 110, T_STONE);
 	end_object();
 	begin_object();
-	add_grid((int[]) { -W, top, -W }, (int[]) { 0, 0, 2 * W }, (int[]) { 0, 2600, 0 }, 8, 3, (int[]) { 4096, 0, 0 }, 140, 122, 104, T_STONE);
+	add_grid((int[]) { -W, top, -W }, (int[]) { 0, 0, 2 * W }, (int[]) { 0, 1800, 0 }, 10, 2, (int[]) { 4096, 0, 0 }, 140, 122, 104, T_STONE);
 	end_object();
 	begin_object();
-	add_grid((int[]) { W, top, -W }, (int[]) { 0, 0, 2 * W }, (int[]) { 0, 2600, 0 }, 8, 3, (int[]) { -4096, 0, 0 }, 140, 122, 104, T_STONE);
+	add_grid((int[]) { W, top, -W }, (int[]) { 0, 0, 2 * W }, (int[]) { 0, 1800, 0 }, 10, 2, (int[]) { -4096, 0, 0 }, 140, 122, 104, T_STONE);
 	end_object();
 
 	/* A skyline of blocks beyond the wall, all round. */
 	for (int i = 0; i < 28; i++) {
 		int a = 4096 * i / 28 + noise(i, 1) * 20;
-		int dist = 14000 + noise(i, 2) * 300;
+		int dist = 22000 + noise(i, 2) * 300;
 		int cx = icos(a) * dist / 4096, cz = isin(a) * dist / 4096;
 		int w = 1600 + noise(i, 3) * 120, d = 1600 + noise(i, 4) * 120;
 		int h = 4000 + noise(i, 5) * 420;
@@ -283,7 +283,7 @@ int stage_draw(DrawContext *ctx) {
 		if (c_z + r < 100)
 			continue;
 		if (c_z > r) {
-			int sx = (int16_t) c_xy, reach = r * 400 / (c_z - r) + 1;
+			int sx = (int16_t) c_xy, reach = r * 800 / (c_z - r) + 1;   /* (any focal length used) */
 			if (sx + reach < 0 || sx - reach > 320)
 				continue;
 		}

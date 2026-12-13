@@ -46,7 +46,7 @@ static uint8_t pad_buf[2][34];
 
 /* Ring: a flat grid, checkered. */
 #define RING_CELLS 16
-#define RING_HALF  2600
+#define RING_HALF  5000   /* a 10 m ring: about five body lengths across */
 #define RING_VERTS ((RING_CELLS + 1) * (RING_CELLS + 1))
 static SVECTOR  ring_verts[RING_VERTS];
 static uint32_t ring_sxy[RING_VERTS];
@@ -213,14 +213,14 @@ int main(int argc, const char **argv) {
 
 	/* Each faces the other: the model's front is -Z. */
 	static Fighter fighters[2];
-	fighter_init(&fighters[0], -800, -1024, 210, 75, 60, 0, 320, 480);
-	fighter_init(&fighters[1],  800,  1024, 60, 110, 215, 8, 448, 481);
+	fighter_init(&fighters[0], -1200, -1024, 210, 75, 60, 0, 320, 480);
+	fighter_init(&fighters[1],  1200,  1024, 60, 110, 215, 8, 448, 481);
 
 	/* Cameras: the fight's side view (following the fighters), or an orbit. */
 	int orbit = 0, show_stats = 1, paused = 0;
 	uint16_t btn_was = 0;
-	int orbit_angle = 300, orbit_dist = 4300;
-	int cam_x = 0, cam_dist = 4400;
+	int orbit_angle = 300, orbit_dist = 9000;
+	int cam_x = 0, cam_dist = 12000;
 
 	/* Round state. */
 	int round = 1, round_frames = 0, clock = 99 * 60, wins[2] = { 0, 0 };
@@ -243,8 +243,8 @@ int main(int argc, const char **argv) {
 		if (orbit) {
 			if (btn & PAD_LEFT)  orbit_angle -= 24;
 			if (btn & PAD_RIGHT) orbit_angle += 24;
-			if ((btn & PAD_UP)   && orbit_dist > 1800) orbit_dist -= 40;
-			if ((btn & PAD_DOWN) && orbit_dist < 8000) orbit_dist += 40;
+			if ((btn & PAD_UP)   && orbit_dist > 3000) orbit_dist -= 80;
+			if ((btn & PAD_DOWN) && orbit_dist < 16000) orbit_dist += 80;
 			if (!paused)
 				orbit_angle += 2;
 		}
@@ -267,20 +267,22 @@ int main(int argc, const char **argv) {
 			target = (VECTOR) { 0, -900, 0 };
 			rot    = (SVECTOR) { 180, (int16_t) orbit_angle, 0, 0 };
 			dist   = orbit_dist;
-			gte_SetGeomScreen(300);
+			gte_SetGeomScreen(400);
 		} else {
 			/* Side-on, a little above, centred between the fighters and backing
-			 * off as they part; eased so it doesn't jerk. */
+			 * off as they part; eased so it doesn't jerk. A long lens (narrow
+			 * view, the camera far back) keeps the perspective flat, as a
+			 * telephoto would: about 26 degrees across. */
 			int mid = (fighters[0].pos.vx + fighters[1].pos.vx) / 2;
 			int gap = fighters[1].pos.vx - fighters[0].pos.vx;
 			if (gap < 0) gap = -gap;
-			int want = 3300 + gap * 70 / 100;
+			int want = 9500 + gap;
 			cam_x    += (mid - cam_x) / 8;
 			cam_dist += (want - cam_dist) / 16;
 			target = (VECTOR) { cam_x, -930, 0 };
-			rot    = (SVECTOR) { 90, 0, 0, 0 };
+			rot    = (SVECTOR) { 60, 0, 0, 0 };
 			dist   = cam_dist;
-			gte_SetGeomScreen(380);
+			gte_SetGeomScreen(700);
 		}
 		RotMatrix(&rot, &ctx.camera);
 		for (int i = 0; i < 3; i++)

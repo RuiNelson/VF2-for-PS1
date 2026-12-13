@@ -26,7 +26,7 @@ as the union of the 32×32 tiles they cover).
 
 - **Fighters:** 2 × **1216 polygons** (960 quads + 256 triangles, 1120 vertices), 16 jointed parts. Every
   joint is animated every frame (eased keyframes plus breathing), as in a fight.
-- **Ring:** 16 × 16 cells, 256 quads, 5.2 m across.
+- **Ring:** 16 × 16 cells, 256 quads, 10 m across (5.2 m in the first runs).
 - **Rendering:** one light, one brightness per face, as on Model 2. The quads are textured (POLY_FT4, the
   texture modulated by the face's brightness) and the end caps are flat: **79% textured**. Each fighter has
   two generated 4 bpp 256×256 texture pages (**128 KB**) with a 16-colour palette: cloth, skin, belt and boots.
@@ -86,6 +86,10 @@ far scenery.
 | Fighters, ring, HUD | ~231 | none | ~1100 + 256 | 60 |
 | + 3D stage | **~322** | 92 | ~1100 + ~435 | **30** |
 | + sky only above the wall | ~324 | 94 | ~1100 + ~435 | 30 |
+
+With a fighting-game camera framing (a long lens, about 26° across, the camera 10–12 m back), a 10 m ring
+and a lower arena wall, the stage costs about 60 lines and the frame finishes at about **line 287**: still
+30 fps.
 
 **With a full 3D stage the frame no longer fits: 30 fps.** The CPU is the limit: about 60 lines over. The
 fighters take about 105 lines each, the stage about 94 and the ring about 23. The GPU finishes just after the

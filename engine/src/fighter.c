@@ -29,13 +29,13 @@ static const PartDef parts[FIGHTER_PARTS] = {
 	[P_HIPS]   = { -1,      0,    0,  0,   160, 150, 160,  10,  8, 16, 11 },
 	[P_WAIST]  = { P_HIPS,  0,    0,  0,  -180, 140, 135,   0,  6, 16, 11 },
 	[P_CHEST]  = { P_WAIST, 0, -180,  0,  -320, 135, 195,  25, 12, 16, 10 },
-	[P_HEAD]   = { P_CHEST, 0, -330,  0,  -250,  55,  40,  75, 12, 14, 16 },
+	[P_HEAD]   = { P_CHEST, 0, -330,  0,  -235,  40,  30,  62, 12, 14, 16 },
 	[P_RUARM]  = { P_CHEST, -235, -285, 0, 300,  72,  58,   8,  7, 16, 16 },
 	[P_RFARM]  = { P_RUARM, 0,  300,  0,   270,  58,  46,   6,  7, 16, 16 },
-	[P_RHAND]  = { P_RFARM, 0,  270,  0,   170,  46,  36,  14,  5, 16,  9 },
+	[P_RHAND]  = { P_RFARM, 0,  270,  0,   160,  40,  31,  10,  5, 16,  9 },
 	[P_LUARM]  = { P_CHEST, 235, -285, 0,  300,  72,  58,   8,  7, 16, 16 },
 	[P_LFARM]  = { P_LUARM, 0,  300,  0,   270,  58,  46,   6,  7, 16, 16 },
-	[P_LHAND]  = { P_LFARM, 0,  270,  0,   170,  46,  36,  14,  5, 16,  9 },
+	[P_LHAND]  = { P_LFARM, 0,  270,  0,   160,  40,  31,  10,  5, 16,  9 },
 	[P_RTHIGH] = { P_HIPS, -95, 140,  0,   440, 105,  72,  10,  8, 16, 16 },
 	[P_RSHIN]  = { P_RTHIGH, 0, 440,  0,   440,  70,  50,  12,  8, 16, 16 },
 	[P_RFOOT]  = { P_RSHIN,  0, 440,  0,   250,  52,  40,   5,  6, 16, 10 },
@@ -422,9 +422,9 @@ void fighter_update(Fighter *f, const Fighter *opponent) {
 	int dir = opponent->pos.vx > f->pos.vx ? 1 : -1;
 	int gap = (opponent->pos.vx - f->pos.vx) * dir;
 	int step = k->step;
-	if (step > 0 && gap < 900)
+	if (step > 0 && gap < 1100)
 		step = 0;
-	if (step < 0 && gap > 2400)
+	if (step < 0 && gap > 3400)
 		step = 0;
 	f->pos.vx += step * dir;
 
