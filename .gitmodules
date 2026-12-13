@@ -3,4 +3,4 @@
 	url = https://github.com/RuiNelson/vf2-recomp.git
 [submodule "extern/PSn00bSDK"]
 	path = extern/PSn00bSDK
-	url = https://github.com/Lameguy64/PSn00bSDK.git
+	url = https://github.com/RuiNelson/PSn00bSDK.git

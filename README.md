@@ -17,7 +17,7 @@ PlayStation 1: 1 player vs computer and 2 players (PvP).
 | `tools/bgm/` | BGM render (SCSP) to WAV → CD-DA tracks |
 | `docs/` | The game's behaviour, documented from the arcade code (frame data, states, AI) |
 | `extern/vf2-recomp/` | Submodule: fork of vf2-recomp, used as a reference and extraction lab |
-| `extern/PSn00bSDK/` | Submodule: PSn00bSDK (master after v0.24, which has fixes for current compilers) |
+| `extern/PSn00bSDK/` | Submodule: our fork of PSn00bSDK ([RuiNelson/PSn00bSDK](https://github.com/RuiNelson/PSn00bSDK)), upstream master plus fixes for current compilers (GCC 15's C23, clang) |
 
 ## Setting up (macOS)
 
@@ -46,15 +46,16 @@ make -j10 && make install-strip
 make -j10 && make install-strip
 ```
 
-Then PSn00bSDK, from the submodule. GCC 15 defaults to C23, which libpsn00b does not build with, so force
-gnu17:
+Then PSn00bSDK, from the submodule (our fork builds with GCC 15 as it is):
 
 ```bash
 export PATH=$HOME/.local/mipsel-none-elf/bin:$PATH
-CFLAGS=-std=gnu17 cmake -S extern/PSn00bSDK -B /tmp/psn00b-build -G Ninja \
+cmake -S extern/PSn00bSDK -B /tmp/psn00b-build -G Ninja \
   --install-prefix $HOME/.local/psn00bsdk -DPSN00BSDK_TARGET=mipsel-none-elf
 cmake --build /tmp/psn00b-build && cmake --install /tmp/psn00b-build
 ```
+
+The fork keeps the original as its `upstream` remote, to bring in upstream changes.
 
 Add to your shell profile:
 
