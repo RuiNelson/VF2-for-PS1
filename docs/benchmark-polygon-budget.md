@@ -16,13 +16,24 @@ ROM. It writes only counts.
 
 These counts cover the 16 body parts only. Face frames and swinging extras (cloth, hair) come on top.
 
+## The arcade's textures (measured)
+
+At the near level, **about 80% of each fighter's polygons are textured** (79–99%). Their texture headers point
+at 23–49 rectangles (32×32 to 256×256), covering **about 120–190 KB of texels at 4 bpp** per fighter (counted
+as the union of the 32×32 tiles they cover).
+
 ## The test
 
 - **Fighters:** 2 × **1216 polygons** (960 quads + 256 triangles, 1120 vertices), 16 jointed parts. Every
   joint is animated every frame (eased keyframes plus breathing), as in a fight.
 - **Ring:** 16 × 16 cells, 256 quads, 5.2 m across.
-- **Rendering:** flat-shaded polygons with one light, lit per face as on Model 2. Back faces are culled on
-  screen, and polygons are sorted into a 2048-entry ordering table.
+- **Rendering:** one light, one brightness per face, as on Model 2. The quads are textured (POLY_FT4, the
+  texture modulated by the face's brightness) and the end caps are flat: **79% textured**. Each fighter has
+  two generated 4 bpp 256×256 texture pages (**128 KB**) with a 16-colour palette: cloth, skin, belt and boots.
+  Back faces are culled on screen, and polygons are sorted into a 2048-entry ordering table.
+- **Camera and HUD:** a side-on fight camera that follows the fighters and backs off as they part, with an
+  original fighting-game HUD (energy bars, a seven-segment clock, round lamps). Triangle switches to a 360°
+  orbiting camera for debugging.
 - **Screen:** 320 × 240, NTSC (263 scanlines per frame).
 - **Build:** `cmake --preset release` (-O2), run in DuckStation.
 
@@ -36,8 +47,11 @@ is when the GPU has finished drawing it.
 | Straightforward C, debug build | ~200 lines | 34 | 417 | 30 |
 | Optimised per-face loop | 81–91 | 28–58 | 273–300 | 30 |
 | + non-blocking debug text | 82–89 | 42 | **~216** | **60** |
+| + textures (79% of polygons), orbit camera | 92–106 | 35 | 235 | **60** |
+| + fight camera, HUD | 93–107 | 28 | **~231** | **60** |
 
-At 60 fps there are about 30–45 lines left over in each frame (CPU done at about 216, GPU at about 229, of 263).
+With textures, the fight camera and the HUD, the GPU finishes at about **line 241 of 263**, leaving about 20
+lines spare. The CPU finishes at about 231.
 
 What made the difference:
 
@@ -53,8 +67,8 @@ What made the difference:
 
 ## What this does not cover yet
 
-- **Textures.** The arcade's fighters are textured, and these are not. Textured polygons cost the GPU more:
-  fill rate, texture page changes. The GPU finished at line 229, so the GPU side has the least room left.
+- **Real textures.** The generated textures have the arcade's share and size, but not its mipmaps or texture
+  page layout.
 - **A stage.** Only a floor is drawn here. The arcade game has full 3D stages.
 - **Resolution.** The arcade runs at 496 × 384, and this test at 320 × 240.
 - **Real hardware.** DuckStation's timing is close to the real console but not exact. The numbers should be
@@ -73,9 +87,10 @@ Little has been published about Tekken 3's internals, and what there is consists
 - Sony's PlayStation Blog estimates **about 100 polygons** for Kazuya's face on the PS1.
 - An Edge "Making Of" feature says Namco **compressed the animation data** heavily for the console versions.
 
-What this suggests for the comparison: a 2 × ~1200-polygon fighter budget at 60 fps is about what the PS1's
-best-known fighting game managed. But Tekken 3 got there with textured characters only because it gave up 3D
-stages, so the next test should add textures and a stage background.
+What this suggests for the comparison: a 2 × ~1200-polygon textured fighter budget at 60 fps is about what
+the PS1's best-known fighting game managed, and it fits here with about 20 lines to spare. Tekken 3 got there
+by giving up 3D stages, so the next test is a stage background: 2D panoramas as Tekken 3 used, against a 3D
+stage.
 
 Sources:
 [Wikipedia: Tekken 3](https://en.wikipedia.org/wiki/Tekken_3) ·
