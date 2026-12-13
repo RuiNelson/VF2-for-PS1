@@ -49,4 +49,7 @@ DuckStation (not MAME-based emulators).
   - Scopes: `engine`, `extract`, `bgm`, `docs`, `iso`, `deps` (submodules).
   - Breaking changes: `!` after the type/scope, and a `BREAKING CHANGE:` footer.
   - Examples: `feat(engine): read both controller ports`, `build(deps): pin PSn00bSDK to v0.24`.
+- **Commit automatically, without asking:** once a coherent piece of work is done and checked (it builds, or it
+  was tested as far as possible), commit it straight away. One commit per logical change; do not commit
+  half-finished or broken work. Pushing still needs the user's go-ahead.
 - **C style:** C17 (GNU), tabs for indentation, `snake_case` names, `-Wall -Wextra` clean.
