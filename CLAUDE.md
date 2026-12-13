@@ -7,6 +7,13 @@ Guidance for Claude Code (and other contributors) working in this repository.
 An experimental, non-commercial proof-of-concept port of Virtua Fighter 2 (arcade, Sega Model 2A) to the
 PlayStation 1, with 1P vs CPU and 2P (PvP) modes. See [README.md](README.md) for the layout and build steps.
 
+- **The goal is a faithful port of the original game, not a new game.** The PS1 version must look and play like
+  the arcade as closely as the hardware allows. All of the game's content (models, textures, animations, move
+  and AI data, 2D graphics, sound) is read from the user's ROM at build time and converted; nothing is redrawn,
+  remodelled or redesigned. Where the PS1 forces a change (polygon budget, texture depth, resolution), keep it
+  as close to the original as possible and document it.
+- **Order of work:** native formats and extraction first, then drawing fighters and stages, then the game
+  engine (fights, 1P vs CPU, 2P), then menus and 2D. **Audio comes last.**
 - **The PS1 engine is written by hand** in C on PSn00bSDK (`engine/`). The arcade code is studied for
   *behaviour* (frame data, state machines, hitboxes, AI, data formats), which is documented in `docs/` and then
   reimplemented for the PS1. Do not translate i960 code line by line.
