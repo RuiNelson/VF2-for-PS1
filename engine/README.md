@@ -11,15 +11,15 @@ cmake --preset release        # -O2: use this one to measure
 cmake --build build-release
 ```
 
-`cmake --preset default` builds a debug build (`-Og`) into `build/`. Either gives `vf2ps1.bin` + `.cue`, which
-you can open in DuckStation or pcsx-redux. To start in the 3D stage instead of the panorama, add
-`-DCMAKE_C_FLAGS=-DSTART_IN_3D` when configuring.
+Release builds compile our sources at `-O3`. The SDK adds `-O2` to every target, so `-O3` is set on the sources, which come last. `cmake --preset default` builds a debug build (`-Og`) into `build/`. Either gives `vf2ps1.bin` + `.cue`, which
+you can open in DuckStation or pcsx-redux. To start in the 3D stage or the sprite backdrop instead of the panorama, add
+`-DCMAKE_C_FLAGS=-DSTART_IN_3D` or `-DCMAKE_C_FLAGS=-DSTART_IN_SPRITES` when configuring.
 
 Controls (player 1):
 
 | Button | What it does |
 | --- | --- |
-| Circle | switches between the 3D stage and the 2D panorama |
+| Circle | cycles the scenery: 2D panorama, 3D stage, full-screen sprite backdrop (no ring) |
 | Triangle | switches between the fight camera and the orbiting camera (d-pad: turn, move in and out) |
 | Select | shows or hides the timings overlay |
 | Cross | pauses the fighters |
@@ -52,6 +52,7 @@ files say how.
 | `ring` | The ring's floor |
 | `stage` | The 3D stage around the ring, and the sky |
 | `panorama` | The 2D panorama that can replace the distant stage |
+| `backdrop` | A full-screen 2D backdrop of sprites, replacing ring, stage and sky |
 | `fighter` | A fighter's public API (`fighter.h`). `fighter_model.c` holds the mesh, generated textures, pre-built GPU packets and drawing. `fighter_moves.c` holds the poses, moves, hits and the simple AI. `fighter_internal.h` is what the two share |
 | `match` | A match's rules: clock, energy, rounds |
 | `hud` | The HUD: energy bars, clock, round lamps |

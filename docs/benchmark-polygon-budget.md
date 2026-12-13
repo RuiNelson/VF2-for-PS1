@@ -210,6 +210,59 @@ Getting there needed, in our PSn00bSDK fork:
 It also needed **`-mno-check-zero-division`** for clang. Its division-by-zero check uses `teq`, a MIPS II
 instruction the R3000 doesn't have, so the first division crashed the program at start-up.
 
+## Towards 50 scanlines a fighter
+
+The aim was 50 scanlines a fighter, at -O3. Measured at each step, 60 fps throughout:
+
+| Step | Scanlines a fighter |
+| --- | --- |
+| Before (GCC -O2) | ~79 |
+| -O3 (set on our sources; the SDK forces -O2 on targets) | ~72 |
+| Joint matrices rebuilt only when the animation changes them, in closed form | matrices: 9 → 4 |
+| Vertices column by column; columns the camera can't see not transformed | (transform unchanged within noise) |
+| Faces chained per column, at the column's depth (a part is convex) | |
+| Facing per face = column term + ring term; exact test only near edge-on | |
+| Colour written only when a column's light changes; caps chained the same way | |
+| Arguments in registers with `restrict` (a struct had forced reloads from RAM) | **~67–72 (panorama), ~62–71 (sprite backdrop)** |
+
+50 was not reached. What stands in the way, measured:
+
+- **Unit costs in DuckStation** (cycles):
+  - a read from main RAM: ~7, a read from the scratchpad: ~2;
+  - a vertex transformed (two `lwc2` from RAM, RTPT, stores): ~28;
+  - a quad written from its pre-built packet: ~15, or ~28 with its colour;
+  - the same with the exact back-face test: ~53.
+- **The same code costs more inside a frame than at start-up.** With the sprite backdrop (two sprites for the
+  GPU to fetch) a fighter costs ~6 scanlines less than with the panorama. The GPU's DMA reading the previous
+  frame's packets from RAM competes with the CPU for the bus.
+- **The floor of the work:**
+  - ~1000 vertices to transform (~13 scanlines at isolated cost);
+  - ~650 quads examined and ~530 polygons drawn a fighter (~10–14 scanlines);
+  - matrices and set-up (~8 scanlines).
+
+  Reaching 50 means cutting work, not code.
+
+Options that do:
+
+- **A lower level of detail when the camera backs off.** The arcade game itself has ~417-polygon far models.
+- **Sorting per part** rather than per column. This is fewer OT links, but joints can sort wrongly.
+- **Fewer, larger triangles at the ends of limbs.**
+
+## A full-screen sprite backdrop
+
+`engine/src/backdrop.c` replaces ring, stage and sky with an original 2D picture (a courtyard at dusk: dithered
+sky, mountains, a low wall with lamps, a stone floor in perspective). It is 512 × 240 at 4 bpp in two texture
+pages, drawn as **two `SPRT`s** (each after the `DR_TPAGE` selecting its page) and scrolled with the camera.
+
+| Scenery | Frame done (of 263) | CPU |
+| --- | --- | --- |
+| 3D stage | ~187 | 71% |
+| 2D panorama, 3D ring | ~170 | 65% |
+| **Sprite backdrop, no ring** | **~145** | **55%** |
+
+On the Saturn, VDP2 gives this kind of background, scrolling and with its floor plane rotating, for free. On
+the PS1 it is two sprites and some fill, the cheapest of the three.
+
 ## What this does not cover yet
 
 - **Real textures.** The generated textures have the arcade's share and size, but not its mipmaps or texture
