@@ -29,7 +29,7 @@ address. The geometry and texture points are shared.
 | Offset | What |
 | --- | --- |
 | +00 | the parts, close up: 16 model ids (below) |
-| +04 | the skeleton (15 joints; not decoded yet) |
+| +04 | the skeleton: 15 joint offsets (below) |
 | +14 | the basic moves |
 | +18–2C | sizes and weight (floats) |
 | +30 | its texture set |
@@ -45,6 +45,37 @@ The 16 parts: 0 hips, 1 waist, 2 head, 3–5 the near arm (upper arm, forearm, h
 
 The block +00 points at also holds the hands' poses: 32 model ids at +40 and 32 at +1C0, which stand in for
 parts 5 and 8. Dural's block is only the 16 parts (the next record's block follows it), and she has no poses.
+
+## Skeleton
+
+Record +04 points at 15 vectors of 3 floats (180 bytes; the skeletons sit 0xB4 apart in the data ROM). Vector
+k is where part k + 1's origin is, in its parent part's own space (metres). Part 0, the hips, is the root.
+
+| Part | Parent | Akira's offset | What it is |
+| --- | --- | --- | --- |
+| 1 waist | 0 hips | (0, 0, 0) | the upper body, from the hips up |
+| 2 head | 1 | (0.37, 0, 0) | the neck: the upper body's length |
+| 3 near upper arm | 1 | (0.28, 0, −0.24) | a shoulder |
+| 4 near forearm | 3 | (0.25, 0, 0) | the elbow: the upper arm's length |
+| 5 near hand | 4 | (0.25, 0, 0) | the wrist |
+| 6–8 far arm | 1, 6, 7 | as 3–5, z mirrored | |
+| 9 torso | 0 hips | (0, 0, 0) | the pelvis, from the hips down |
+| 10 leg A thigh | 9 | (0.19, 0, −0.09) | a hip joint |
+| 11 leg A shin | 10 | (0.39, 0, 0) | the knee: the thigh's length |
+| 12 leg A foot | 11 | (0.44, 0, 0) | the ankle: the shin's length |
+| 13–15 leg B | 9, 13, 14 | as 10–12, z mirrored | |
+
+The names "waist" and "torso" are random_fighter.cpp's. The geometry says part 1 is the chest and shoulders
+(as wide as the shoulder joints) and part 9 the pelvis (as wide as the hip joints). vf2-recomp reads vector 1's x
+as the fighter's size: 0.32 for Pai and Sarah, 0.37, 0.40 for Wolf and Jeffry. The legs are the same in every
+skeleton; the upper body and arms differ.
+
+In every limb the bone runs along the part's own +X, and y and z are zero. Only the offsets are here: the rotation
+of each part against its parent comes from the moves' data, which is not decoded yet. The parts' own axes don't
+all agree (the head and feet are modelled turned against the limbs), so a pose with no rotations is not a rest pose.
+
+Checked against the geometry, for the 11 fighters and both costumes: every joint lies inside its parent part,
+1–11 cm under its surface (a limb's radius), and every part's origin lies as deep inside the part itself.
 
 ## Faces
 
@@ -121,6 +152,6 @@ stand-ins have 1216 polygons each, so the real fighters are up to about 140 more
 
 ## Not done yet
 
-- The skeleton (+04): until it is decoded, each part is extracted in its own space and the parts are not put
-  together.
+- The moves' data: the rotation of each joint, frame by frame. Until it is decoded, each part is extracted in its
+  own space. The moves are bytecode programs (the table at 0x0200D34C, unaligned), not plain keyframes.
 - Texels: the UVs and texture rectangles are known, but not where the game loads the texels from.
