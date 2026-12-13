@@ -2,15 +2,16 @@
 #include <psxgpu.h>
 #include <inline_c.h>
 #include "stage.h"
+#include "scratch.h"
+#include "texgen.h"
+#include "world.h"
 
 #define MAX_SV   1900
 #define MAX_SF   1200
 #define MAX_OBJ  200
 #define MAX_OBJ_VERTS 64   /* the largest grid's vertices (scratchpad: 7 bytes each) */
+_Static_assert(7 * MAX_OBJ_VERTS <= SCRATCHPAD_SIZE, "a stage object's vertices must fit the scratchpad");
 
-/* Ground level around the ring: the ring is a platform, its top at y = 0. */
-#define GROUND   300
-#define RING     5000
 
 typedef struct {
 	uint16_t v[4];
@@ -74,8 +75,8 @@ static void end_group(void) {
 	group_open = -1;
 }
 
-/* The light, as the fighters' (towards the scene, 4096 = 1.0). */
-static const int LIGHT[3] = { -2365, -2365, -2365 };
+/* The light, as the fighters' (its direction of travel, 4096 = 1.0). */
+static const int LIGHT[3] = { LIGHT_X, LIGHT_Y, LIGHT_Z };
 
 static void begin_object(void) {
 	objects[n_objects].v0 = (uint16_t) n_verts;
@@ -174,17 +175,6 @@ static void add_box(int x0, int z0, int x1, int z1, int top, int bottom, int row
 
 /* ---- Texture: generated stone and windows --------------------------------- */
 
-static inline uint16_t bgr15(int r, int g, int b) {
-	uint16_t c = (uint16_t) ((r >> 3) | (g >> 3) << 5 | (b >> 3) << 10);
-	return c ? c : 0x0421;
-}
-
-static inline int noise(int x, int y) {
-	uint32_t h = (uint32_t) (x * 374761393 + y * 668265263);
-	h = (h ^ (h >> 13)) * 1274126177u;
-	return (int) (h >> 28);
-}
-
 /* Palette: 0 mortar, 1-6 stone, 7-9 concrete, 10-11 dark windows, 12-13 lit, 14-15 trim. */
 static int stage_texel(int x, int y) {
 	int tile = (x >> 6) + ((y >> 6) << 1), tx = x & 63, ty = y & 63;
@@ -249,29 +239,29 @@ int stage_init(int vram_x, int clut_y) {
 
 	/* The ring's platform: its four sides, from its top (y = 0) down to the ground. */
 	const int side_n[4][3] = { { 0, 0, -4096 }, { 0, 0, 4096 }, { -4096, 0, 0 }, { 4096, 0, 0 } };
-	add_grid((int[]) { -RING, 0, -RING }, (int[]) { 2 * RING, 0, 0 }, (int[]) { 0, GROUND, 0 }, 16, 1, side_n[0], 150, 120, 100, T_STONE2);
-	add_grid((int[]) { -RING, 0,  RING }, (int[]) { 2 * RING, 0, 0 }, (int[]) { 0, GROUND, 0 }, 16, 1, side_n[1], 150, 120, 100, T_STONE2);
-	add_grid((int[]) { -RING, 0, -RING }, (int[]) { 0, 0, 2 * RING }, (int[]) { 0, GROUND, 0 }, 16, 1, side_n[2], 150, 120, 100, T_STONE2);
-	add_grid((int[]) {  RING, 0, -RING }, (int[]) { 0, 0, 2 * RING }, (int[]) { 0, GROUND, 0 }, 16, 1, side_n[3], 150, 120, 100, T_STONE2);
+	add_grid((int[]) { -RING_HALF, 0, -RING_HALF }, (int[]) { 2 * RING_HALF, 0, 0 }, (int[]) { 0, GROUND_Y, 0 }, 16, 1, side_n[0], 150, 120, 100, T_STONE2);
+	add_grid((int[]) { -RING_HALF, 0,  RING_HALF }, (int[]) { 2 * RING_HALF, 0, 0 }, (int[]) { 0, GROUND_Y, 0 }, 16, 1, side_n[1], 150, 120, 100, T_STONE2);
+	add_grid((int[]) { -RING_HALF, 0, -RING_HALF }, (int[]) { 0, 0, 2 * RING_HALF }, (int[]) { 0, GROUND_Y, 0 }, 16, 1, side_n[2], 150, 120, 100, T_STONE2);
+	add_grid((int[]) {  RING_HALF, 0, -RING_HALF }, (int[]) { 0, 0, 2 * RING_HALF }, (int[]) { 0, GROUND_Y, 0 }, 16, 1, side_n[3], 150, 120, 100, T_STONE2);
 
 	/* The arena's ground, around the platform: four slabs, each a grid. */
-	const int G = 15000;
+	const int G = ARENA_HALF;
 	/* (No slab on the camera's side of the ring: from the fight camera the ring
 	 * hides it, or it's behind the camera.) */
-	add_grid((int[]) { -G, GROUND, RING }, (int[]) { 2 * G, 0, 0 }, (int[]) { 0, 0, G - RING }, 6, 2, (int[]) { 0, -4096, 0 }, 120, 100, 80, T_NONE);
-	add_grid((int[]) { -G, GROUND, -RING }, (int[]) { G - RING, 0, 0 }, (int[]) { 0, 0, 2 * RING }, 2, 2, (int[]) { 0, -4096, 0 }, 112, 94, 76, T_NONE);
-	add_grid((int[]) { RING, GROUND, -RING }, (int[]) { G - RING, 0, 0 }, (int[]) { 0, 0, 2 * RING }, 2, 2, (int[]) { 0, -4096, 0 }, 112, 94, 76, T_NONE);
+	add_grid((int[]) { -G, GROUND_Y, RING_HALF }, (int[]) { 2 * G, 0, 0 }, (int[]) { 0, 0, G - RING_HALF }, 6, 2, (int[]) { 0, -4096, 0 }, 120, 100, 80, T_NONE);
+	add_grid((int[]) { -G, GROUND_Y, -RING_HALF }, (int[]) { G - RING_HALF, 0, 0 }, (int[]) { 0, 0, 2 * RING_HALF }, 2, 2, (int[]) { 0, -4096, 0 }, 112, 94, 76, T_NONE);
+	add_grid((int[]) { RING_HALF, GROUND_Y, -RING_HALF }, (int[]) { G - RING_HALF, 0, 0 }, (int[]) { 0, 0, 2 * RING_HALF }, 2, 2, (int[]) { 0, -4096, 0 }, 112, 94, 76, T_NONE);
 
 	n_near = n_groups;
 
 	/* Four stone pillars at the ring's corners. */
 	for (int i = 0; i < 4; i++) {
-		int x = (i & 1) ? RING + 400 : -RING - 900, z = (i & 2) ? RING + 400 : -RING - 900;
-		add_box(x, z, x + 500, z + 500, GROUND - 3200, GROUND, 4, 160, 140, 120, T_STONE);
+		int x = (i & 1) ? RING_HALF + 400 : -RING_HALF - 900, z = (i & 2) ? RING_HALF + 400 : -RING_HALF - 900;
+		add_box(x, z, x + 500, z + 500, GROUND_Y - 3200, GROUND_Y, 4, 160, 140, 120, T_STONE);
 	}
 
 	/* The arena wall, all round, facing in. */
-	const int W = G, top = GROUND - 1800;   /* low: a long lens magnifies the background */
+	const int W = G, top = GROUND_Y - 1800;   /* low: a long lens magnifies the background */
 	add_grid((int[]) { -W, top, -W }, (int[]) { 2 * W, 0, 0 }, (int[]) { 0, 1800, 0 }, 10, 2, (int[]) { 0, 0, 4096 }, 150, 130, 110, T_STONE);
 	add_grid((int[]) { -W, top, W }, (int[]) { 2 * W, 0, 0 }, (int[]) { 0, 1800, 0 }, 10, 2, (int[]) { 0, 0, -4096 }, 150, 130, 110, T_STONE);
 	add_grid((int[]) { -W, top, -W }, (int[]) { 0, 0, 2 * W }, (int[]) { 0, 1800, 0 }, 10, 2, (int[]) { 4096, 0, 0 }, 140, 122, 104, T_STONE);
@@ -285,8 +275,8 @@ int stage_init(int vram_x, int clut_y) {
 		int w = 1600 + noise(i, 3) * 120, d = 1600 + noise(i, 4) * 120;
 		int h = 4000 + noise(i, 5) * 420;
 		/* Only what shows over the arena wall from the fight camera: below
-		 * GROUND - 1500 the wall always hides it, so it isn't built. */
-		add_box(cx - w / 2, cz - d / 2, cx + w / 2, cz + d / 2, GROUND - h, GROUND - 1500, 1,
+		 * GROUND_Y - 1500 the wall always hides it, so it isn't built. */
+		add_box(cx - w / 2, cz - d / 2, cx + w / 2, cz + d / 2, GROUND_Y - h, GROUND_Y - 1500, 1,
 			130 + noise(i, 6) * 2, 128, 140, (i & 1) ? T_WINDOWS : T_WINDOWS2);
 	}
 	return n_faces;
@@ -336,9 +326,9 @@ int stage_draw(DrawContext *ctx, int near_only) {
 		 * screen for the GPU to draw a polygon reaching it. */
 		const SVECTOR *vv = &verts[o->v0];
 		const int nv = o->v1 - o->v0;
-		uint32_t *const sxy = (uint32_t *) 0x1f800000;
-		int16_t  *const sz  = (int16_t *) (0x1f800000 + 4 * MAX_OBJ_VERTS);
-		uint8_t  *const ok  = (uint8_t *) (0x1f800000 + 6 * MAX_OBJ_VERTS);
+		uint32_t *const sxy = (uint32_t *) SCRATCHPAD;
+		int16_t  *const sz  = (int16_t *) (SCRATCHPAD + 4 * MAX_OBJ_VERTS);
+		uint8_t  *const ok  = SCRATCHPAD + 6 * MAX_OBJ_VERTS;
 		int i = 0;
 		for (; i + 3 <= nv; i += 3) {
 			gte_ldv3(&vv[i], &vv[i + 1], &vv[i + 2]);
@@ -400,158 +390,19 @@ full:
 	return drawn;
 }
 
-static uint32_t *gradient(uint32_t *prim, uint32_t *ot, int width, int y0, int y1, uint32_t c0, uint32_t c1) {
-	prim[0] = (8u << 24) | (*ot & 0x00ffffff);
-	prim[1] = 0x38000000u | c0;
-	prim[2] = (uint32_t) y0 << 16;
-	prim[3] = c0;
-	prim[4] = (uint32_t) y0 << 16 | (uint32_t) width;
-	prim[5] = c1;
-	prim[6] = (uint32_t) y1 << 16;
-	prim[7] = c1;
-	prim[8] = (uint32_t) y1 << 16 | (uint32_t) width;
-	*ot = (uint32_t) prim & 0x00ffffff;
-	return prim + 9;
-}
-
-void stage_sky(DrawContext *ctx, int width, int horizon, int haze) {
-	uint32_t *ot = &ctx->ot[ctx->ot_length - 1];
+void stage_sky(DrawContext *ctx, int horizon, int haze) {
+	uint32_t *slot = &ctx->ot[ctx->ot_length - 1];
 	if (horizon < 8)
 		horizon = 8;
 	if (horizon > 200)
 		horizon = 200;
 
-	/* Two gradient quads (POLY_G4), added last to the deepest slot so they're
-	 * drawn first: the sky above the horizon, and haze below it down to where
-	 * the ground or the arena wall take over. With these, the screen needs no
-	 * clearing. */
+	/* The sky above the horizon and haze below it, down to where the scenery
+	 * takes over; linked last into the deepest slot, so drawn first. With
+	 * these, the fight camera's screen needs no clearing. */
 	const uint32_t top = 0x5a2c3c, low = 0x5090e6, haze_c = 0x6078a0, ground = 0x405870;   /* BGR */
 	uint32_t *prim = ctx->next_prim;
-	prim = gradient(prim, ot, width, horizon, horizon + haze, haze_c, ground);
-	prim = gradient(prim, ot, width, 0, horizon, top, low);
+	prim = gfx_band(prim, slot, horizon, horizon + haze, haze_c, ground);
+	prim = gfx_band(prim, slot, 0, horizon, top, low);
 	ctx->next_prim = prim;
-}
-
-/* ---- 2D panorama ----------------------------------------------------------- */
-
-/*
- * An original 512 x 128 panorama, 4 bpp, in two texture pages: far mountains,
- * nearer hills, a town's blocks with lit windows, and haze at its foot. Texel 0
- * is see-through, so the sky gradient shows above the skyline. It repeats
- * eight times round the full circle, so with the fight camera's long lens a
- * texel is about a pixel.
- */
-#define PANO_W     512
-#define PANO_H     128
-#define PANO_TURN  (8 * PANO_W)   /* texels for 360 degrees */
-#define PANO_TOP   40              /* rows above this are all see-through: not drawn */
-
-static uint32_t pano_clut, pano_tpage[2];
-
-/* A height profile that wraps round the panorama: sums of whole sine waves. */
-static int ridge(int x, int base, const int *amp, int n) {
-	int h = base;
-	for (int k = 0; k < n; k++)
-		h += amp[k] * isin(x * 4096 * (k * 2 + 1) / PANO_W + k * 700) / 4096;
-	return h;
-}
-
-static int pano_texel(int x, int y) {
-	static const int far_amp[]  = { 14, 9, 5, 3 };
-	static const int near_amp[] = { 6, 5, 3 };
-	const int from_bottom = PANO_H - 1 - y;
-
-	if (from_bottom < 8)
-		return 12 + (from_bottom > 4) + (from_bottom > 6);   /* haze at the foot */
-
-	/* A town in two stretches of the panorama. */
-	int in_town = (x > 60 && x < 190) || (x > 330 && x < 440);
-	if (in_town) {
-		int block = x / 11, bh = 14 + noise(block, 9) * 2;
-		if (from_bottom < bh) {
-			int wx = x % 11, wy = from_bottom % 5;
-			if (wx > 2 && wx < 9 && wy == 2 && noise(x / 3, from_bottom) > 10)
-				return 10 + (noise(x, y) > 12);
-			return 7 + (wx == 0) + (from_bottom == bh - 1);
-		}
-	}
-	int near_h = ridge(x, 22, near_amp, 3);
-	if (from_bottom < near_h)
-		return 4 + (from_bottom > near_h - 3) + (noise(x, y) > 13);
-	int far_h = ridge(x, 52, far_amp, 4);
-	if (from_bottom < far_h)
-		return from_bottom > far_h - 4 ? 3 : 1 + (from_bottom > far_h * 2 / 3);
-	return 0;
-}
-
-void stage_panorama_init(int vram_x, int clut_y) {
-	static uint32_t page[256 * PANO_H / 8];
-	uint16_t clut[16];
-
-	clut[0]  = 0x0000;                  /* see-through */
-	clut[1]  = bgr15(96, 72, 120);  clut[2]  = bgr15(118, 88, 136); clut[3]  = bgr15(196, 140, 150);
-	clut[4]  = bgr15(52, 40, 64);   clut[5]  = bgr15(70, 54, 80);   clut[6]  = bgr15(44, 34, 56);
-	clut[7]  = bgr15(36, 30, 46);   clut[8]  = bgr15(26, 22, 34);   clut[9]  = bgr15(60, 50, 70);
-	clut[10] = bgr15(250, 200, 110); clut[11] = bgr15(220, 160, 90);
-	clut[12] = bgr15(150, 110, 120); clut[13] = bgr15(176, 128, 126); clut[14] = bgr15(200, 146, 128);
-	clut[15] = bgr15(255, 255, 255);
-
-	RECT cr = { 0, (int16_t) clut_y, 16, 1 };
-	LoadImage(&cr, (const uint32_t *) clut);
-	DrawSync(0);
-
-	for (int pg = 0; pg < 2; pg++) {
-		for (int y = 0; y < PANO_H; y++)
-			for (int x = 0; x < 256; x += 8) {
-				uint32_t w = 0;
-				for (int k = 0; k < 8; k++)
-					w |= (uint32_t) pano_texel(pg * 256 + x + k, y) << (4 * k);
-				page[(y * 256 + x) / 8] = w;
-			}
-		RECT pr = { (int16_t) (vram_x + 64 * pg), 0, 64, PANO_H };
-		LoadImage(&pr, page);
-		DrawSync(0);
-		pano_tpage[pg] = (uint32_t) getTPage(0, 0, vram_x + 64 * pg, 0) << 16;
-	}
-	pano_clut = (uint32_t) getClut(0, clut_y) << 16;
-}
-
-/*
- * Draws the panorama behind everything, its foot on the horizon, scrolled by
- * the camera's heading (yaw, 4096 = 360 degrees) and, a little, by its sideways
- * position (parallax). Its scale follows the lens, so it turns at the same rate
- * as the 3D world: texels per radian = PANO_TURN / 2 pi.
- */
-int stage_panorama(DrawContext *ctx, int yaw, int cam_x, int focal, int horizon, int width) {
-	uint32_t *ot = &ctx->ot[ctx->ot_length - 1], *prim = ctx->next_prim;
-	/* Screen pixels per texel, in 1/256: focal / (PANO_TURN / 2 pi). */
-	const int scale = focal * 256 * 6283 / (PANO_TURN * 1000);
-	const int col_w = 32 * scale >> 8;                     /* a 32-texel column, on screen */
-	const int scroll = (yaw * PANO_TURN / 4096 + cam_x / 64) % PANO_W;
-	const int left = (scroll - (width / 2) * 256 / scale + 4 * PANO_W) % PANO_W;   /* texel at x = 0 */
-	const int top = horizon + 4 * scale / 256 - ((PANO_H - PANO_TOP) * scale >> 8);
-	const int bottom = horizon + 4 * scale / 256;
-	int drawn = 0;
-
-	/* Columns aligned to 32 texels, so each lies in one texture page. */
-	int first = left & ~31;
-	int x = -((left - first) * scale >> 8);
-	for (int u = first; x < width; u += 32, x += col_w) {
-		int uu = u % PANO_W, pg = uu >> 8, u0 = uu & 255, u1 = u0 + 31;
-		prim[0] = (9u << 24) | (*ot & 0x00ffffff);
-		prim[1] = 0x2c808080u;   /* textured, the texture's own colours */
-		prim[2] = (uint32_t) (top & 0xffff) << 16 | (uint32_t) (x & 0xffff);
-		prim[3] = pano_clut | (uint32_t) (u0 | PANO_TOP << 8);
-		prim[4] = (uint32_t) (top & 0xffff) << 16 | (uint32_t) ((x + col_w) & 0xffff);
-		prim[5] = pano_tpage[pg] | (uint32_t) (u1 | PANO_TOP << 8);
-		prim[6] = (uint32_t) (bottom & 0xffff) << 16 | (uint32_t) (x & 0xffff);
-		prim[7] = (uint32_t) (u0 | (PANO_H - 1) << 8);
-		prim[8] = (uint32_t) (bottom & 0xffff) << 16 | (uint32_t) ((x + col_w) & 0xffff);
-		prim[9] = (uint32_t) (u1 | (PANO_H - 1) << 8);
-		*ot = (uint32_t) prim & 0x00ffffff;
-		prim += 10;
-		drawn++;
-	}
-	ctx->next_prim = prim;
-	return drawn;
 }

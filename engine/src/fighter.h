@@ -12,6 +12,7 @@
 
 #include <stdint.h>
 #include <psxgte.h>
+#include "gfx.h"
 
 #define FIGHTER_PARTS 16
 
@@ -22,6 +23,7 @@ typedef struct {
 	uint32_t ramp[256];            /* GPU colour word by brightness (flat polygons) */
 	uint32_t tex_ramp[256];        /* texture modulation by brightness (128 = as is) */
 	uint16_t tpage[2], clut;       /* its two 4 bpp texture pages and its palette */
+	uint8_t  model;                /* its set of pre-built GPU packets */
 
 	/* Move playback. */
 	int      move, key, key_time;
@@ -33,16 +35,6 @@ typedef struct {
 	int      hits;                 /* times it has been hit (for the HUD's energy bar) */
 } Fighter;
 
-typedef struct {
-	uint32_t *ot;
-	int       ot_length;
-	uint32_t *next_prim;
-	uint32_t *prim_end;
-	MATRIX    camera;
-	SVECTOR   light;   /* unit light direction in world space (4096 = 1.0) */
-	VECTOR    eye;     /* the camera's position in world space */
-	int       drawn;   /* polygons sorted into the OT */
-} DrawContext;
 
 /* Time spent, in system clock / 8 ticks (timer 2), summed since last cleared. */
 typedef struct { uint32_t update, matrix, transform, faces; } FighterProfile;
@@ -54,6 +46,9 @@ int  fighter_mesh_init(int *quads, int *triangles);
  * +64); clut_y: the VRAM row of its 16-colour palette. Uploads its textures. */
 void fighter_init(Fighter *f, int x, int facing, int r, int g, int b, int seed,
 	int vram_x, int clut_y);
-/* Plays its moves; its attacks can land on the opponent (who then reacts). */
+/* Plays its moves; its attacks can land on the opponent (who then reacts). Its
+ * moves and AI are in fighter_moves.c, its model and drawing in fighter_model.c. */
 void fighter_update(Fighter *f, Fighter *opponent);
+/* Sorts its visible faces into the OT, from its own pre-built packets (it
+ * uses none of the frame's primitive room). */
 void fighter_draw(const Fighter *f, DrawContext *ctx);

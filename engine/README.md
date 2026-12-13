@@ -1,0 +1,80 @@
+# engine
+
+The PS1 engine: C on PSn00bSDK, built with CMake. Right now it runs the polygon-budget benchmark: two original
+stand-in fighters at the arcade fighters' polygon budget, fighting at 60 fps (see
+[../docs/benchmark-polygon-budget.md](../docs/benchmark-polygon-budget.md)).
+
+## Building and running
+
+```bash
+cmake --preset release        # -O2: use this one to measure
+cmake --build build-release
+```
+
+`cmake --preset default` builds a debug build (`-Og`) into `build/`. Either gives `vf2ps1.bin` + `.cue`, which
+you can open in DuckStation or pcsx-redux. To start in the 3D stage instead of the panorama, add
+`-DCMAKE_C_FLAGS=-DSTART_IN_3D` when configuring.
+
+Controls (player 1):
+
+| Button | What it does |
+| --- | --- |
+| Circle | switches between the 3D stage and the 2D panorama |
+| Triangle | switches between the fight camera and the orbiting camera (d-pad: turn, move in and out) |
+| Select | shows or hides the timings overlay |
+| Cross | pauses the fighters |
+
+## Modules
+
+Each module has one job and a small header. Headers say what a module does and how to call it; the `.c`
+files say how.
+
+| Module | Job |
+| --- | --- |
+| `main.c` | Start-up, and the frame loop: it calls the modules in order and holds no logic of its own |
+| `gfx` | Video: screen, the two frame buffers (ordering table + primitive room), the `DrawContext` every drawing module draws into, primitive helpers (`gfx_link`, `gfx_rect`, `gfx_band`) |
+| `input` | Controllers: what is held, what was just pressed |
+| `camera` | The fight camera (side-on, long lens, following the fighters) and the orbit camera; the horizon |
+| `ring` | The ring's floor |
+| `stage` | The 3D stage around the ring, and the sky |
+| `panorama` | The 2D panorama that can replace the distant stage |
+| `fighter` | A fighter's public API (`fighter.h`). `fighter_model.c` holds the mesh, generated textures, pre-built GPU packets and drawing. `fighter_moves.c` holds the poses, moves, hits and the simple AI. `fighter_internal.h` is what the two share |
+| `match` | A match's rules: clock, energy, rounds |
+| `hud` | The HUD: energy bars, clock, round lamps |
+| `stats` | The timings overlay |
+| `world.h` | Units and fixed measures (ring, ground, arena, light) |
+| `vram.h` | The VRAM layout: framebuffers, texture pages, palettes |
+| `scratch.h` | The scratchpad's rules: who uses it, when |
+| `profile.h` | Timing: scanlines (`VSync(1)`) and timer 2 ticks |
+| `texgen.h`, `text.h` | Helpers: generated textures (`bgr15`, `noise`), integer text without `sprintf` |
+
+## A frame
+
+1. `input_poll`, then the toggles; `camera_control`.
+2. `gfx_begin_frame`: the OT is cleared and the context reset; `camera_update` points the camera.
+3. Drawing, each module sorting its polygons into the OT:
+   - `ring_draw`;
+   - `stage_draw`;
+   - for each fighter, `fighter_update` (its moves, then whether it hits) and `fighter_draw`.
+4. `match_update`, then `hud_draw` (OT slot 0, in front of everything).
+5. `panorama_draw` and `stage_sky` (the deepest slot, behind everything), then the overlay.
+6. `gfx_end_frame`: it waits for the GPU to finish the previous frame and for the vertical blank, then shows
+   this frame and starts drawing it.
+
+## Rules that keep it fast
+
+The R3000 has no data cache, and 60 fps leaves 263 scanlines of CPU time a frame. So:
+
+- **Per-polygon loops read as little main RAM as possible.** Hot data goes in the scratchpad (see
+  `scratch.h`). Data that doesn't change between frames is written once: the fighters' GPU packets are
+  pre-built, and each frame only writes the link, colour and positions.
+- **No `sprintf` or `FntFlush` in the frame.** `sprintf` costs about 20 scanlines; `FntFlush` waits for the
+  GPU. Use `text.h` and `FntSort`.
+- **Measure before and after.** The overlay shows each stage's scanlines. `fighter_profile` splits a
+  fighter's time between animation, matrices, vertex transform and faces.
+- **Every scratchpad layout is checked by a `_Static_assert`, and every VRAM area is listed in `vram.h`.**
+
+## Units
+
+Millimetres; Y points down (negative is up); angles are 4096 to the turn; matrices and normals use 4096 = 1.0
+(GTE fixed point), unless a comment says otherwise. Colours in primitives are BGR words.

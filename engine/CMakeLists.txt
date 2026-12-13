@@ -10,8 +10,17 @@ project(
 
 psn00bsdk_add_executable(vf2ps1 GPREL
 	src/main.c
-	src/fighter.c
+	src/gfx.c
+	src/input.c
+	src/camera.c
+	src/ring.c
 	src/stage.c
+	src/panorama.c
+	src/fighter_model.c
+	src/fighter_moves.c
+	src/match.c
+	src/hud.c
+	src/stats.c
 )
 set_target_properties(vf2ps1 PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
 target_compile_options(vf2ps1 PRIVATE -Wall -Wextra)
