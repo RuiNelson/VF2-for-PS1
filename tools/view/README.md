@@ -14,9 +14,11 @@ WebGL 2 (no `npm install`, no textures yet).
 
 - the fighter's parts as the ROM models them, at the three distances (`near`, `mid`, `far`), split by body part,
   plus what it wears that swings (headband tails, hair, plaits);
-- the 15-bone skeleton, drawn over the model (`bones`);
-- any of the 1359 motions, frame by frame, with playback at the arcade's 60 frames a second;
-- the motion's 60 channel values at the frame, for the joints that are mapped.
+- any of the 1359 motions, frame by frame, **in the pose the arcade itself makes of it**, played at the arcade's 60
+  frames a second (`Pose: arcade's pose`), or the parts as modelled on the skeleton (`as modelled`);
+- the 15-bone skeleton over the model (`bones`);
+- the motion's 20 channel triples at the frame: 0-11 are angles (degrees), 12-19 floats (metres), with the block
+  field each one lands in.
 
 | Control | |
 | --- | --- |
@@ -27,45 +29,42 @@ WebGL 2 (no `npm install`, no textures yet).
 | ← → | step a frame |
 | `r` | reset the camera |
 
-A link can open a given fighter, motion and frame, which is handy for comparing a pose against the game:
+A link can open a given fighter, motion and frame: `http://127.0.0.1:8000/?fighter=pai&motion=12&frame=8&yaw=40`
 
+## Where the arcade's pose comes from
+
+The arcade builds a pose in two stages (docs/formats/motions.md): the i960 sends the geometry processor (the TGP) a
+stream of commands, and the TGP's own program does the matrix work, including a two-bone solve for each arm and leg.
+Rather than guess at that, `tools/oracle/pose_bake.py` has the game do it: it runs a fight on `extern/vf2-recomp`'s
+machine, writes a motion's sampled channels into a fighter's block, and reads the 16 parts' matrices back from the TGP
+once the game's pose builder has finished. The poses are bit-identical from one run to the next.
+
+The viewer reads them from `build/poses/<fighter>.pbk`. Make them once per fighter (about 90,000 frames, a quarter
+of an hour of CPU; `--motions 1-100` bakes a few):
+
+```bash
+tools/oracle/build.sh                                  # once: the bake tool, against the fork's machine
+python3 tools/oracle/pose_bake.py --fighter pai        # or any of the 11 names; --motions 1-100 for a few
 ```
-http://127.0.0.1:8000/?fighter=wolf&motion=12&frame=8&yaw=40&bones=0
-```
 
-## The pose is provisional
+A fighter or motion that is not baked says so in the readout, with the command that bakes it. `as modelled` needs
+nothing baked.
 
-Read this before trusting a frame. The skeleton, the hierarchy, the geometry and the motion data are exact; the
-*pose* is a working approximation, because the arcade hands the shoulders, elbows, hips and knees to TGP
-functions that are not decoded yet (0x11, 0x3F and 0x69; see `docs/formats/motions.md`). Three things in
-`pose.py` stand in for them, and all three are meant to be replaced:
-
-- **`RIG`** is an invented stance. The parts are modelled with the arms and legs along +X (up) and the head lying
-  on its back, so they have to be turned by hand before a figure stands at all. It is not the arcade's rest pose:
-  the real one comes out of the TGP.
-- **`CHANNELS`** says which motion triple turns which part. Six are known - the two hands, the two feet, the head
-  and the pelvis, the block offsets the pose builder reads - and they are the only ones that move by default. The
-  other six (chest, torso, the two thighs, the two upper arms) are a guess from the channels' own values; tick
-  **guessed joints** to see them too.
-- **Motion mode applies the change from the motion's first frame**, not its absolute angles: a joint's absolute
-  orientation is what the TGP works out, so the absolute angles would fold the figure in on itself. Use `Pose:
-  stance only` to see the stance, and `as modelled` to see the parts straight from the ROM, standing on the
-  skeleton.
-
-Fixing the table is the point of the tool: with the pose builder read, `CHANNELS` and `RIG` shrink to what the
-arcade actually does, and this note goes away.
+What a baked pose leaves out: what the fight code adds on its own (it aims the body and head at the opponent, leans
+the fighter, mirrors it, adjusts the root's height), and the three channel kinds a motion leaves to other code
+(kinds 0-2, which read as zero).
 
 ## Files
 
-- `serve.py`: the HTTP server. `/api/model` returns a fighter's parts, skeleton and hierarchy; `/api/motion`
-  returns every frame's 16 part matrices and the channel values. Reuses `tools/extract/fighters.py`.
-- `pose.py`: the motion decoder (table at `0x02120008`, kinds 4-6, linear and Hermite keys), the skeleton, and
-  the hierarchical pose. Also runs on its own:
+- `serve.py`: the HTTP server. `/api/model` returns a fighter's parts, skeleton and hierarchy; `/api/motion` returns
+  every frame's 16 part matrices and the channel values. Reuses `tools/extract/fighters.py`.
+- `pose.py`: the motion decoder (table at `0x02120008`, kinds 4-6, linear and Hermite keys), the skeleton, the rest pose
+  and the reader of baked poses. Also runs on its own:
 
   ```bash
-  python3 tools/view/pose.py --fighter akira --motion 1 --frame 20            # joint positions
-  python3 tools/view/pose.py --motion 1 --frame 20 --obj build/akira_pose.obj  # a posed model for another tool
+  python3 tools/view/pose.py --fighter pai --motion 1 --frame 20            # joint positions
+  python3 tools/view/pose.py --fighter pai --motion 1 --frame 20 --obj build/pai_pose.obj   # a posed model for another tool
   ```
 
 - `viewer.html`: the page. Raw WebGL 2, flat shading from screen-space slopes (the models carry no usable
-  normals), an orbit camera, and the motion readout.
+  normals), an orbit camera, and the channel readout.

@@ -58,8 +58,7 @@
     <option value="near">near</option><option value="mid">mid</option><option value="far">far</option>
   </select></div>
   <div class="row"><label for="mode">Pose</label><select id="mode">
-    <option value="motion">motion</option><option value="stance">stance only</option>
-    <option value="rest">as modelled</option>
+    <option value="arcade">arcade's pose</option><option value="rest">as modelled</option>
   </select></div>
   <div class="row"><label for="motion">Motion</label>
     <button id="prev" title="previous motion (,)">&lsaquo;</button>
@@ -75,7 +74,6 @@
     <label><input id="bones" type="checkbox" checked> bones</label>
     <label><input id="wire" type="checkbox"> wireframe</label>
     <label><input id="grid" type="checkbox" checked> grid</label>
-    <label><input id="guess" type="checkbox"> guessed joints</label>
   </div>
   <div id="readout" class="mono">no motion</div>
 </div>
@@ -87,7 +85,7 @@
 
 // ---------------------------------------------------------------------------- state
 
-// A link can open a given fighter, motion and frame: ?fighter=wolf&motion=12&frame=8&mode=rest&level=far
+// A link can open a given fighter, motion and frame: ?fighter=pai&motion=12&frame=8&mode=rest&level=far
 const query = new URLSearchParams(location.search);
 
 // a number from the link, or the default when the link says nothing (0 is a number)
@@ -98,7 +96,7 @@ function q(name, fallback) {
 
 const state = {
   fighters: [], fighter: query.get("fighter") || "akira", level: query.get("level") || "near",
-  mode: query.get("mode") || "motion", guess: query.get("guess") === "1",
+  mode: query.get("mode") || "arcade",
   motion: Math.max(1, Math.round(q("motion", 1))), frames: 1, frame: Math.max(0, Math.round(q("frame", 0))),
   playing: false,
   showBones: query.get("bones") !== "0", wireframe: query.get("wire") === "1",
@@ -184,6 +182,19 @@ gl.clearColor(0.078, 0.086, 0.11, 1.0);
 const FIX = new Float32Array([0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1]);
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 const fixMatrix = new Float32Array(FIX);    // FIX, moved down so that the feet stand on the grid
+// A pose is in one of two spaces: "model" (the parts' own, +X up: turned by FIX) or "world" (what the arcade's pose
+// builder makes: y up, the fighter facing +z: used as it is)
+let space = "world";
+function groundMatrix(lo) {
+  if (space === "model") {
+    const m = new Float32Array(FIX);
+    m[13] = -lo;
+    return m;
+  }
+  const m = new Float32Array(IDENTITY);
+  m[13] = -lo;
+  return m;
+}
 
 function perspective(fovy, aspect, near, far) {
   const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
@@ -286,15 +297,15 @@ function hsl(h, s, l) {
   return [f(0), f(8), f(4)];
 }
 
-// The figure's own bounds in a pose: the parts' corner boxes, turned into world space (x up = y, z lateral = x).
+// The figure's own bounds in a pose: the parts' corner boxes, put into the viewer's world (x lateral, y up, z forward).
 function partCorners(mesh, m) {
   const out = [];
   for (const x of [mesh.lo[0], mesh.hi[0]]) {
     for (const y of [mesh.lo[1], mesh.hi[1]]) {
       for (const z of [mesh.lo[2], mesh.hi[2]]) {
-        out.push([m[8] * x + m[9] * y + m[10] * z + m[11],      // world x: the part's z
-          m[0] * x + m[1] * y + m[2] * z + m[3],                // world y: the part's x (up)
-          m[4] * x + m[5] * y + m[6] * z + m[7]]);              // world z: the part's y (forward)
+        const a = m[0] * x + m[1] * y + m[2] * z + m[3], b = m[4] * x + m[5] * y + m[6] * z + m[7],
+          c = m[8] * x + m[9] * y + m[10] * z + m[11];
+        out.push(space === "model" ? [c, a, b] : [a, b, c]);   // the model's z is lateral, x up, y forward
       }
     }
   }
@@ -303,6 +314,7 @@ function partCorners(mesh, m) {
 
 function fitView() {
   if (!model || !motion) return;
+  space = motion.space;
   const pose = motion.poses[0];
   let lo = Infinity, hi = -Infinity;
   model.parts.forEach((part, i) => {
@@ -317,7 +329,7 @@ function fitView() {
   state.height = hi - lo;
   TARGET[1] = (hi - lo) / 2;
   state.dist = (hi - lo) * 2.25;
-  fixMatrix[13] = -lo;
+  fixMatrix.set(groundMatrix(lo));
 }
 
 // ---------------------------------------------------------------------------- data loading
@@ -349,10 +361,21 @@ async function loadModel() {
 async function loadMotion() {
   const token = ++motionToken;
   try {
-    const q = `fighter=${state.fighter}&motion=${state.motion}&mode=${state.mode}&guess=${state.guess ? 1 : 0}`;
-    const data = await getJSON(`/api/motion?${q}`);
+    const q = `fighter=${state.fighter}&motion=${state.motion}&mode=${state.mode}`;
+    let data;
+    try {
+      data = await getJSON(`/api/motion?${q}`);
+    } catch (e) {
+      if (token !== motionToken) return;
+      motion = null;
+      readout.textContent = e.message;
+      statusBox.textContent = "motion: " + e.message;
+      return;
+    }
     if (token !== motionToken) return;
     motion = data;
+    if (data.space !== space) fitted = false;    // the other space has its own ground matrix: fit again
+    space = data.space;
     state.frames = data.frames;
     const slider = document.getElementById("frame");
     slider.max = String(data.frames - 1);
@@ -446,7 +469,8 @@ function render() {
     }
 
     if (state.showBones) {
-      const world = pose.map((m) => [m[11], m[3] - state.ground, m[7]]);   // the joint: model -> world, on the grid
+      const world = pose.map((m) => space === "model" ? [m[11], m[3] - state.ground, m[7]]    // the joint, on the grid
+        : [m[3], m[7] - state.ground, m[11]]);
       const v = [];
       for (let p = 0; p < 16; p++) {
         const parent = model.parents[p];
@@ -495,13 +519,13 @@ function updateFrameLabel() {
 
 function updateReadout() {
   if (!motion) return;
+  // the motion's 20 channel triples at this frame: 0-11 are angles (shown in degrees), 12-19 floats (metres)
   const ch = motion.channels[Math.min(state.frame, motion.channels.length - 1)];
   const rows = ["<table>"];
-  for (const e of motion.map) {
-    const a = e.order.map((c) => (ch[3 * e.triple + c] * 360 / 65536).toFixed(1).padStart(6));
-    rows.push(`<tr class="${e.known ? "" : "guess"}"><td>${e.name}</td>`
-      + `<td class="num">${a.join(" ")}</td></tr>`);
-  }
+  motion.triples.forEach((name, t) => {
+    const v = [0, 1, 2].map((c) => (t < 12 ? ch[3 * t + c] * 360 / 65536 : ch[3 * t + c]).toFixed(t < 12 ? 1 : 3).padStart(7));
+    rows.push(`<tr><td>${t} ${name}</td><td class="num">${v.join(" ")}</td></tr>`);
+  });
   rows.push("</table>");
   readout.innerHTML = rows.join("");
 }
@@ -519,7 +543,6 @@ function bindUI() {
   document.getElementById("bones").checked = state.showBones;
   document.getElementById("wire").checked = state.wireframe;
   document.getElementById("grid").checked = state.showGrid;
-  document.getElementById("guess").checked = state.guess;
   document.getElementById("motion").value = String(state.motion);
   document.getElementById("frame").value = String(state.frame);
 
@@ -530,9 +553,6 @@ function bindUI() {
   const mode = document.getElementById("mode");
   mode.value = state.mode;
   mode.onchange = () => { state.mode = mode.value; loadMotion(); };
-
-  const guess = document.getElementById("guess");
-  guess.onchange = () => { state.guess = guess.checked; loadMotion(); };
 
   const motionBox = document.getElementById("motion");
   const changeMotion = (n) => {

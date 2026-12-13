@@ -10,7 +10,8 @@ Endpoints:
     /                                  the viewer
     /api/fighters                      the fighters' names and levels
     /api/model?fighter=&level=         the parts' triangles, the skeleton, and what swings from what
-    /api/motion?fighter=&motion=&mode=&guess=   every frame's part matrices and channel values
+    /api/motion?fighter=&motion=&mode=         every frame's part matrices (mode arcade: the poses the arcade makes,
+                                               read from build/poses; rest: the parts as modelled) and the channels
 """
 
 import argparse
@@ -92,22 +93,54 @@ def triangles(g):
     return out
 
 
+class NotBaked(Exception):
+    pass
+
+
+BAKED = {}
+
+
+def baked(fighter):
+    """build/poses/<fighter>.pbk, opened again when it is rewritten."""
+    path = os.path.join(ROOT, "build", "poses", fighter + ".pbk")
+    if not os.path.exists(path):
+        raise NotBaked(f"no baked poses for {fighter}: python3 tools/oracle/pose_bake.py --fighter {fighter}")
+    stamp = os.stat(path).st_mtime_ns
+    if fighter not in BAKED or BAKED[fighter][0] != stamp:
+        BAKED[fighter] = (stamp, pose.Baked(path))
+    return BAKED[fighter][1]
+
+
 @lru_cache(maxsize=32)
-def motion(fighter, number, mode, guess):
+def motion(fighter, number, mode, stamp):
     r = rom()
     record = r.u32(fighters.RECORDS + 4 * fighters.NAMES.index(fighter))
     m = pose.Motion(r.data, number)
+    if mode == "arcade":
+        b = baked(fighter)
+        if number not in b.index:
+            raise NotBaked(f"motion {number} is not in build/poses/{fighter}.pbk (it has {len(b.index)} motions): "
+                           f"python3 tools/oracle/pose_bake.py --fighter {fighter} --motions {number}")
+        poses, space = b.poses(number), "world"
+    else:
+        poses, space = [pose.rest_pose(r.data, record)] * m.frames, "model"
     return {
         "fighter": fighter,
         "motion": number,
         "frames": m.frames,
         "mode": mode,
-        "guess": guess,
-        "poses": pose.poses(r.data, record, m, mode, guess),
+        "space": space,
+        "poses": poses,
         "channels": pose.channels(m),
-        "map": [{"part": p, "name": pose.PART_NAMES[p], "triple": t, "known": k, "order": list(o)}
-                for p, t, k, o in pose.CHANNELS],
+        "triples": list(pose.TRIPLES),
     }
+
+
+def motion_request(fighter, number, mode):
+    """The cache key includes the baked file's time, so a re-bake shows up without restarting the server."""
+    path = os.path.join(ROOT, "build", "poses", fighter + ".pbk")
+    stamp = os.stat(path).st_mtime_ns if mode == "arcade" and os.path.exists(path) else 0
+    return motion(fighter, number, mode, stamp)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -145,10 +178,11 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/model":
                 self.send(model(q.get("fighter", "akira"), q.get("level", "near")))
             elif url.path == "/api/motion":
-                self.send(motion(q.get("fighter", "akira"), int(q.get("motion", 1)),
-                                 q.get("mode", "motion"), q.get("guess", "") in ("1", "true")))
+                self.send(motion_request(q.get("fighter", "akira"), int(q.get("motion", 1)), q.get("mode", "arcade")))
             else:
                 self.fail(404, "not found")
+        except NotBaked as e:
+            self.fail(404, str(e))
         except (ValueError, KeyError, IndexError) as e:
             self.fail(400, str(e))
         except FileNotFoundError:

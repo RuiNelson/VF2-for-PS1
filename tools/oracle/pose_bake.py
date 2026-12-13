@@ -19,10 +19,55 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools", "view"))
 sys.path.insert(0, os.path.join(ROOT, "tools", "extract"))
+sys.path.insert(0, os.path.join(ROOT, "tools", "analysis"))
 import fighters   # noqa: E402
 import pose       # noqa: E402
+import tgp_emu    # noqa: E402
 
 ANGLE_CHANNELS = 36
+
+
+def f32(x):
+    return struct.unpack("<f", struct.pack("<f", x))[0]
+
+
+def u32(x):
+    return struct.unpack("<I", struct.pack("<f", x))[0]
+
+
+def as_float(w):
+    return struct.unpack("<f", struct.pack("<I", w))[0]
+
+
+class TgpInterpolation:
+    """The motion evaluator's two interpolations, run on the TGP's own program: function 0x31 (linear) and 0x32
+    (Hermite). The i960 hands it the key times as differences in single precision; so does this."""
+
+    def __init__(self):
+        self.tgp = tgp_emu.Tgp()
+        self.tgp.send([])    # its start-up, until it waits for a command
+
+    def call(self, fn, args):
+        self.tgp.out = []
+        self.tgp.send([fn << 23 | fn << 8 | fn] + [u32(a) for a in args])
+        return as_float(self.tgp.out[0])
+
+    def lerp(self, v0, v1, s, h):
+        return self.call(0x31, [v0, v1, f32(s), f32(h)])
+
+    def hermite(self, h, s, v0, v1, out0, in1):
+        return self.call(0x32, [f32(h), f32(s), v0, v1, out0, in1])
+
+
+INTERPOLATION = None
+
+
+def sample(motion, frame):
+    """A motion's 60 channels at a frame, interpolated as the arcade does."""
+    global INTERPOLATION
+    if INTERPOLATION is None:
+        INTERPOLATION = TgpInterpolation()
+    return motion.sample(frame, lerp=INTERPOLATION.lerp, cubic=INTERPOLATION.hermite)
 
 
 def s16(v):
@@ -109,7 +154,7 @@ def bake_all(name, out, motions=None):
     for n in numbers:
         m = pose.Motion(rom.data, n)
         index.append((n, m.frames, len(samples)))
-        samples.extend(m.sample(t) for t in range(1, m.frames + 1))
+        samples.extend(sample(m, t) for t in range(1, m.frames + 1))
     extra = ["--secret", str(DURAL)] if name == "dural" else []
     script = select_script("akira" if name == "dural" else name)
     (f0, f1), res = bake([samples, samples[:1] * len(samples)], out + ".raw", script=script, fight_frame=2300, extra=extra)
@@ -155,7 +200,7 @@ def main():
     rom = fighters.Rom(os.path.join(ROOT, "build", "regions"))
     motion = pose.Motion(rom.data, args.motion)
     frames = range(int(a), min(int(b), motion.frames) + 1)
-    samples = [motion.sample(t) for t in frames]
+    samples = [sample(motion, t) for t in frames]
     (f0, f1), res = bake([samples, samples], args.out)
     print("fighters on the two sides:", f0, f1)
     for t, sides in zip(frames, res):
