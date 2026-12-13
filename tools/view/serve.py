@@ -16,6 +16,7 @@ Endpoints:
 """
 
 import argparse
+import csv
 import json
 import os
 import socket
@@ -100,12 +101,38 @@ def triangles(g):
     return out
 
 
-def motion_list(fighter):
-    """Every motion's number and length, and whether the arcade's pose for it is baked for this fighter."""
+def fighter_motions(fighter):
+    """The motion numbers that belong to a fighter, as far as they are known: its basic-moves table (the record's
+    +14: u16 motion numbers, up to the next fighter's table; entries that are not motion numbers are dropped), the
+    motions the arcade was seen to play for it (build/moves/<fighter>.csv, tools/oracle/move_log.py) and the ones
+    baked for it. The move programs, which hold the rest, are not decoded yet (docs/formats/motions.md)."""
     r = rom()
+    tables = sorted({r.u32(r.u32(fighters.RECORDS + 4 * n) + 0x14) for n in range(len(fighters.NAMES))})
+    at = r.u32(r.u32(fighters.RECORDS + 4 * fighters.NAMES.index(fighter)) + 0x14)
+    nxt = [t for t in tables if t > at]
+    size = (nxt[0] - at) if nxt else 0x150
+    found = set()
+    for k in range(size // 2):
+        n = pose.u16(r.data, at + 2 * k)
+        if 1 <= n <= pose.MOTION_COUNT:
+            found.add(n)
+    log = os.path.join(ROOT, "build", "moves", fighter + ".csv")
+    if os.path.exists(log):
+        with open(log) as f:
+            for row in csv.DictReader(f):
+                for key in ("motion0", "motion1"):
+                    if 1 <= int(row[key]) <= pose.MOTION_COUNT:
+                        found.add(int(row[key]))
     path = os.path.join(ROOT, "build", "poses", fighter + ".pbk")
     have = set(baked(fighter).index) if os.path.exists(path) else set()
-    return [{"n": n, "frames": pose.Motion(r.data, n).frames, "baked": n in have} for n in range(1, 1360)]
+    return sorted(found | have), have
+
+
+def motion_list(fighter):
+    """The fighter's motions: number, length, and whether the arcade's pose for it is baked."""
+    r = rom()
+    numbers, have = fighter_motions(fighter)
+    return [{"n": n, "frames": pose.Motion(r.data, n).frames, "baked": n in have} for n in numbers]
 
 
 class NotBaked(Exception):
