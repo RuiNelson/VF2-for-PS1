@@ -24,9 +24,12 @@ typedef struct {
 	uint16_t tpage[2], clut;       /* its two 4 bpp texture pages and its palette */
 
 	/* Move playback. */
-	int      script_pos;           /* position in the fighter's move script */
 	int      move, key, key_time;
+	SVECTOR  base[FIGHTER_PARTS];  /* the pose as keyed (before breathing) */
+	SVECTOR  from[FIGHTER_PARTS];  /* the pose when the current key started */
+	int      dy, from_dy;          /* hips' height offset, now and at the key's start */
 	int      clock;
+	uint32_t rng;                  /* its own random numbers (move choices, guarding) */
 	int      hits;                 /* times it has been hit (for the HUD's energy bar) */
 } Fighter;
 
@@ -49,7 +52,8 @@ extern FighterProfile fighter_profile;
 int  fighter_mesh_init(int *quads, int *triangles);
 /* vram_x: the first of its two texture pages (multiple of 64; the second is at
  * +64); clut_y: the VRAM row of its 16-colour palette. Uploads its textures. */
-void fighter_init(Fighter *f, int x, int facing, int r, int g, int b, int script_offset,
+void fighter_init(Fighter *f, int x, int facing, int r, int g, int b, int seed,
 	int vram_x, int clut_y);
-void fighter_update(Fighter *f, const Fighter *opponent);
+/* Plays its moves; its attacks can land on the opponent (who then reacts). */
+void fighter_update(Fighter *f, Fighter *opponent);
 void fighter_draw(const Fighter *f, DrawContext *ctx);

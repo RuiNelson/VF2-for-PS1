@@ -140,6 +140,32 @@ CPU/GPU bus contention (with the GPU idle, the fighters cost the same).
 Both run at **60 fps with the arcade's full fighter budget**. The 2D panorama leaves about 38 lines spare and
 the 3D stage about 16.
 
+## Moves and a simple fight
+
+The stand-ins' moves are original keyframed poses, eased joint by joint. Every transition starts from the
+pose the fighter is in, so an interrupted move flows into the next. The moves are jab, one-two, elbow, low
+kick, front kick, high kick, uppercut, sweep, steps, guard, hit reaction, a knockdown (thrown back, a fall
+with a bounce, lying on the mat) and getting up (sitting up, one knee, guard).
+
+The hips' joint turns the whole body, which is how a fighter leans, falls and lies down. Attacks land on the
+last frame of their hitting key if the opponent is within reach. The opponent then guards (sometimes), is
+hurt or is knocked down, and the energy bars and rounds follow the hits. A small random AI closes in, picks
+attacks and gets up.
+
+All of this costs about **2–3 scanlines a frame** for both fighters.
+
+## CPU use (fight camera, 60 fps)
+
+| Work | Panorama | 3D stage |
+| --- | --- | --- |
+| Fighters (2 × 1216 polygons) | ~204 lines (78%) | ~201 lines (76%) |
+| Ring | 9 (3%) | 9 (3%) |
+| Stage | 5 (2%) | 28 (11%) |
+| HUD, overlay, frame set-up | ~8 (3%) | ~9 (3%) |
+| **Frame total** | **~226 of 263 (86%)** | **~247 of 263 (94%)** |
+
+Within the fighters: faces about 145 lines, vertex transform 35, matrices 18, moves and AI 2–3.
+
 ## What this does not cover yet
 
 - **Real textures.** The generated textures have the arcade's share and size, but not its mipmaps or texture
