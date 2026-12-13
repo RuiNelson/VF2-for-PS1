@@ -1,0 +1,632 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VF2 model viewer</title>
+<style>
+  :root {
+    --bg: #14161c;
+    --panel: rgba(22, 25, 32, 0.92);
+    --line: #2c313c;
+    --text: #d7dce6;
+    --dim: #8e97a8;
+    --accent: #6fd0ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+  canvas.dragging { cursor: grabbing; }
+
+  #panel { position: fixed; top: 12px; left: 12px; width: 260px; padding: 12px 14px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px; backdrop-filter: blur(6px); }
+  #panel h1 { margin: 0 0 10px; font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+    color: var(--dim); }
+  .row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .row > label { flex: 0 0 56px; color: var(--dim); }
+  select, input[type=number] { flex: 1 1 auto; min-width: 0; background: #1b1f27; color: var(--text);
+    border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; font: inherit; }
+  input[type=range] { flex: 1 1 auto; min-width: 0; accent-color: var(--accent); }
+  button { background: #232833; color: var(--text); border: 1px solid var(--line); border-radius: 5px;
+    padding: 4px 8px; font: inherit; cursor: pointer; }
+  button:hover { border-color: #45506a; }
+  button.on { background: #2b4a5e; border-color: #3f7d9c; color: #eaf7ff; }
+  .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin-top: 10px;
+    padding-top: 10px; border-top: 1px solid var(--line); }
+  .checks label { display: flex; align-items: center; gap: 6px; color: var(--dim); cursor: pointer; }
+  .checks input { accent-color: var(--accent); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+  #readout { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--dim); }
+  #readout table { width: 100%; border-collapse: collapse; }
+  #readout td { padding: 1px 0; white-space: nowrap; }
+  #readout td.num { text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px; color: var(--text); }
+  #readout tr.guess td:first-child { color: #a08a4a; }
+  #frameNo { flex: 0 0 auto; color: var(--dim); text-align: right; white-space: nowrap; }
+  #status { position: fixed; right: 12px; bottom: 10px; color: var(--dim); font-family: ui-monospace, Menlo, monospace;
+    font-size: 11px; text-align: right; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="panel">
+  <h1>VF2 model viewer</h1>
+  <div class="row"><label for="fighter">Fighter</label><select id="fighter"></select></div>
+  <div class="row"><label for="level">Detail</label><select id="level">
+    <option value="near">near</option><option value="mid">mid</option><option value="far">far</option>
+  </select></div>
+  <div class="row"><label for="mode">Pose</label><select id="mode">
+    <option value="motion">motion</option><option value="stance">stance only</option>
+    <option value="rest">as modelled</option>
+  </select></div>
+  <div class="row"><label for="motion">Motion</label>
+    <button id="prev" title="previous motion (,)">&lsaquo;</button>
+    <input id="motion" type="number" min="1" max="1359" value="1">
+    <button id="next" title="next motion (.)">&rsaquo;</button>
+  </div>
+  <div class="row"><label>Frame</label>
+    <button id="play" title="play or pause (space)">&#9654;</button>
+    <input id="frame" type="range" min="0" max="0" value="0">
+    <span id="frameNo" class="mono">1 / 1</span>
+  </div>
+  <div class="checks">
+    <label><input id="bones" type="checkbox" checked> bones</label>
+    <label><input id="wire" type="checkbox"> wireframe</label>
+    <label><input id="grid" type="checkbox" checked> grid</label>
+    <label><input id="guess" type="checkbox"> guessed joints</label>
+  </div>
+  <div id="readout" class="mono">no motion</div>
+</div>
+
+<div id="status">loading</div>
+
+<script>
+"use strict";
+
+// ---------------------------------------------------------------------------- state
+
+// A link can open a given fighter, motion and frame: ?fighter=wolf&motion=12&frame=8&mode=rest&level=far
+const query = new URLSearchParams(location.search);
+
+// a number from the link, or the default when the link says nothing (0 is a number)
+function q(name, fallback) {
+  const v = parseFloat(query.get(name));
+  return Number.isFinite(v) ? v : fallback;
+}
+
+const state = {
+  fighters: [], fighter: query.get("fighter") || "akira", level: query.get("level") || "near",
+  mode: query.get("mode") || "motion", guess: query.get("guess") === "1",
+  motion: Math.max(1, Math.round(q("motion", 1))), frames: 1, frame: Math.max(0, Math.round(q("frame", 0))),
+  playing: false,
+  showBones: query.get("bones") !== "0", wireframe: query.get("wire") === "1",
+  showGrid: query.get("grid") !== "0",
+  yaw: q("yaw", 24), pitch: q("pitch", 9),
+  dist: 3.3, ground: 0, height: 1.7,
+};
+
+const canvas = document.getElementById("view");
+const statusBox = document.getElementById("status");
+const readout = document.getElementById("readout");
+
+// ---------------------------------------------------------------------------- GL setup
+
+const gl = canvas.getContext("webgl2", { antialias: true });
+if (!gl) {
+  document.body.innerHTML = "<p style='padding:24px'>This viewer needs WebGL 2, which this browser "
+    + "does not give the page. Try a current Firefox, Chrome or Safari.</p>";
+  throw new Error("no webgl2");
+}
+
+function program(vs, fs) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const out = { program: p };
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) {
+    const u = gl.getActiveUniform(p, i);
+    out[u.name] = gl.getUniformLocation(p, u.name);
+  }
+  out.aPos = gl.getAttribLocation(p, "aPos");
+  return out;
+}
+
+const meshProg = program(`#version 300 es
+  in vec3 aPos;
+  uniform mat4 uViewProj, uFix, uPart;
+  out vec3 vWorld;
+  void main() {
+    vec4 w = uFix * uPart * vec4(aPos, 1.0);
+    vWorld = w.xyz;
+    gl_Position = uViewProj * w;
+  }`, `#version 300 es
+  precision highp float;
+  in vec3 vWorld;
+  uniform vec3 uColor, uEye;
+  out vec4 oColor;
+  void main() {
+    // flat shading from the screen-space slope: the models carry no usable normals
+    vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+    vec3 v = normalize(uEye - vWorld);
+    if (dot(n, v) < 0.0) n = -n;
+    vec3 l = normalize(vec3(0.35, 0.85, 0.55));
+    float d = max(dot(n, l), 0.0);
+    float rim = pow(1.0 - max(dot(n, v), 0.0), 2.5);
+    oColor = vec4(uColor * (0.34 + 0.66 * d) + vec3(0.09, 0.11, 0.15) * rim, 1.0);
+  }`);
+
+const lineProg = program(`#version 300 es
+  in vec3 aPos;
+  uniform mat4 uViewProj, uFix, uPart;
+  void main() { gl_Position = uViewProj * uFix * uPart * vec4(aPos, 1.0); }`, `#version 300 es
+  precision highp float;
+  uniform vec3 uColor;
+  out vec4 oColor;
+  void main() { oColor = vec4(uColor, 1.0); }`);
+
+gl.enable(gl.DEPTH_TEST);
+gl.clearColor(0.078, 0.086, 0.11, 1.0);
+
+// ---------------------------------------------------------------------------- matrices
+
+// The model's own space has +X up, +Y forward and +Z to the fighter's left; the viewer draws Y up, +Z forward.
+// FIX is that turn (world_x = model_z, world_y = model_x, world_z = model_y), in column-major order for GL.
+const FIX = new Float32Array([0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1]);
+const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+const fixMatrix = new Float32Array(FIX);    // FIX, moved down so that the feet stand on the grid
+
+function perspective(fovy, aspect, near, far) {
+  const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+  return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1,
+    0, 0, 2 * far * near * nf, 0]);
+}
+
+function lookAt(eye, target, up) {
+  const z = norm(sub(eye, target)), x = norm(cross(up, z)), y = cross(z, x);
+  return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
+    -dot(x, eye), -dot(y, eye), -dot(z, eye), 1]);
+}
+
+function mul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) {
+    for (let r = 0; r < 4; r++) {
+      let s = 0;
+      for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+      o[c * 4 + r] = s;
+    }
+  }
+  return o;
+}
+
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => { const n = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / n, a[1] / n, a[2] / n]; };
+
+// A part's 3 x 4 row-major matrix from the server, as a column-major mat4.
+function partMatrix(m) {
+  return new Float32Array([m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0,
+    m[3], m[7], m[11], 1]);
+}
+
+// ---------------------------------------------------------------------------- geometry
+
+let model = null;          // the response of /api/model
+let motion = null;         // the response of /api/motion
+let meshes = [];           // one buffer per part in model.parts
+let gridBuffer = null, gridCount = 0;
+let boneBuffer = gl.createBuffer(), boneCount = 0;
+
+const TARGET = [0, 0.92, 0];    // the fighter stands on the grid, a bit under a metre eighty tall
+
+function upload(triangles) {
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(triangles), gl.STATIC_DRAW);
+
+  // the wireframe's edges: three per triangle, so that a two-vertex LINES draw covers all of them
+  const n = triangles.length / 9;
+  const edges = new Uint32Array(n * 6);
+  for (let t = 0; t < n; t++) {
+    const b = 3 * t;
+    edges.set([b, b + 1, b + 1, b + 2, b + 2, b], 6 * t);
+  }
+  const edgeBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, edgeBuf);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, edges, gl.STATIC_DRAW);
+
+  // the part's own bounds, for putting the figure's feet on the grid and fitting the camera
+  let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < triangles.length; i += 3) {
+    for (let a = 0; a < 3; a++) {
+      lo[a] = Math.min(lo[a], triangles[i + a]);
+      hi[a] = Math.max(hi[a], triangles[i + a]);
+    }
+  }
+
+  return { buf, count: triangles.length / 3, edgeBuf, edgeCount: edges.length, lo, hi };
+}
+
+function buildGrid() {
+  const v = [], n = 16, step = 0.25, half = n * step / 2;
+  for (let i = 0; i <= n; i++) {
+    const t = -half + i * step;
+    v.push(-half, 0, t, half, 0, t, t, 0, -half, t, 0, half);
+  }
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
+  gridBuffer = buf;
+  gridCount = v.length / 3;
+}
+
+function partColor(part, index) {
+  if (part.worn) return [0.95, 0.72, 0.42];
+  const hue = (index * 0.113 + 0.02) % 1;
+  return hsl(hue, 0.42, 0.62);
+}
+
+function hsl(h, s, l) {
+  const a = s * Math.min(l, 1 - l);
+  const f = (n) => {
+    const k = (n + h * 12) % 12;
+    return l - a * Math.max(-1, Math.min(k - 3, Math.min(9 - k, 1)));
+  };
+  return [f(0), f(8), f(4)];
+}
+
+// The figure's own bounds in a pose: the parts' corner boxes, turned into world space (x up = y, z lateral = x).
+function partCorners(mesh, m) {
+  const out = [];
+  for (const x of [mesh.lo[0], mesh.hi[0]]) {
+    for (const y of [mesh.lo[1], mesh.hi[1]]) {
+      for (const z of [mesh.lo[2], mesh.hi[2]]) {
+        out.push([m[8] * x + m[9] * y + m[10] * z + m[11],      // world x: the part's z
+          m[0] * x + m[1] * y + m[2] * z + m[3],                // world y: the part's x (up)
+          m[4] * x + m[5] * y + m[6] * z + m[7]]);              // world z: the part's y (forward)
+      }
+    }
+  }
+  return out;
+}
+
+function fitView() {
+  if (!model || !motion) return;
+  const pose = motion.poses[0];
+  let lo = Infinity, hi = -Infinity;
+  model.parts.forEach((part, i) => {
+    if (part.slot > 15) return;
+    for (const c of partCorners(meshes[i], pose[part.slot])) {
+      lo = Math.min(lo, c[1]);
+      hi = Math.max(hi, c[1]);
+    }
+  });
+  if (!isFinite(lo) || hi - lo < 0.2) return;
+  state.ground = lo;
+  state.height = hi - lo;
+  TARGET[1] = (hi - lo) / 2;
+  state.dist = (hi - lo) * 2.25;
+  fixMatrix[13] = -lo;
+}
+
+// ---------------------------------------------------------------------------- data loading
+
+async function getJSON(url) {
+  const r = await fetch(url);
+  const text = await r.text();
+  if (!r.ok) throw new Error(text || r.statusText);
+  return JSON.parse(text);
+}
+
+let modelToken = 0, motionToken = 0, fitted = false;
+
+async function loadModel() {
+  const token = ++modelToken;
+  try {
+    const data = await getJSON(`/api/model?fighter=${state.fighter}&level=${state.level}`);
+    if (token !== modelToken) return;
+    model = data;
+    meshes = data.parts.map((p) => upload(p.triangles));
+    model.colors = data.parts.map((p) => partColor(p, p.slot));
+    fitted = false;
+    fitView();
+  } catch (e) {
+    statusBox.textContent = "model: " + e.message;
+  }
+}
+
+async function loadMotion() {
+  const token = ++motionToken;
+  try {
+    const q = `fighter=${state.fighter}&motion=${state.motion}&mode=${state.mode}&guess=${state.guess ? 1 : 0}`;
+    const data = await getJSON(`/api/motion?${q}`);
+    if (token !== motionToken) return;
+    motion = data;
+    state.frames = data.frames;
+    const slider = document.getElementById("frame");
+    slider.max = String(data.frames - 1);
+    if (state.frame > data.frames - 1) state.frame = data.frames - 1;
+    slider.value = String(state.frame);
+    if (!fitted) {
+      fitted = true;
+      fitView();
+    }
+    updateFrameLabel();
+    updateReadout();
+  } catch (e) {
+    statusBox.textContent = "motion: " + e.message;
+  }
+}
+
+// ---------------------------------------------------------------------------- drawing
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.floor(canvas.clientWidth * dpr), h = Math.floor(canvas.clientHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  gl.viewport(0, 0, canvas.width, canvas.height);
+}
+
+function drawLines(mat, buffer, count, color) {
+  gl.useProgram(lineProg.program);
+  gl.uniformMatrix4fv(lineProg.uViewProj, false, mat);
+  gl.uniformMatrix4fv(lineProg.uFix, false, IDENTITY);
+  gl.uniformMatrix4fv(lineProg.uPart, false, IDENTITY);
+  gl.uniform3fv(lineProg.uColor, new Float32Array(color));
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.enableVertexAttribArray(lineProg.aPos);
+  gl.vertexAttribPointer(lineProg.aPos, 3, gl.FLOAT, false, 0, 0);
+  gl.drawArrays(gl.LINES, 0, count);
+}
+
+function render() {
+  resize();
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+  const aspect = canvas.width / Math.max(canvas.height, 1);
+  const proj = perspective(38 * Math.PI / 180, aspect, 0.1, 100);
+  const yaw = state.yaw * Math.PI / 180, pitch = state.pitch * Math.PI / 180;
+  const eye = [TARGET[0] + state.dist * Math.cos(pitch) * Math.sin(yaw),
+    TARGET[1] + state.dist * Math.sin(pitch),
+    TARGET[2] + state.dist * Math.cos(pitch) * Math.cos(yaw)];
+  const view = lookAt(eye, TARGET, [0, 1, 0]);
+  const viewProj = mul(proj, view);
+
+  if (state.showGrid) {
+    gl.disable(gl.DEPTH_TEST);
+    drawLines(viewProj, gridBuffer, gridCount, [0.16, 0.18, 0.23]);
+    gl.enable(gl.DEPTH_TEST);
+  }
+
+  const pose = motion && motion.poses[Math.min(state.frame, motion.poses.length - 1)];
+  if (model && pose) {
+    gl.useProgram(meshProg.program);
+    gl.uniformMatrix4fv(meshProg.uViewProj, false, viewProj);
+    gl.uniformMatrix4fv(meshProg.uFix, false, fixMatrix);
+    gl.uniform3fv(meshProg.uEye, new Float32Array(eye));
+
+    const matrices = pose.map(partMatrix);
+    model.parts.forEach((part, i) => {
+      if (part.slot > 15) return;
+      gl.uniformMatrix4fv(meshProg.uPart, false, matrices[part.slot]);
+      gl.uniform3fv(meshProg.uColor, new Float32Array(model.colors[i]));
+      gl.bindBuffer(gl.ARRAY_BUFFER, meshes[i].buf);
+      gl.enableVertexAttribArray(meshProg.aPos);
+      gl.vertexAttribPointer(meshProg.aPos, 3, gl.FLOAT, false, 0, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, meshes[i].count);
+    });
+
+    if (state.wireframe) {
+      gl.useProgram(lineProg.program);
+      gl.uniformMatrix4fv(lineProg.uViewProj, false, viewProj);
+      gl.uniformMatrix4fv(lineProg.uFix, false, fixMatrix);
+      gl.uniform3fv(lineProg.uColor, new Float32Array([0.62, 0.78, 0.92]));
+      model.parts.forEach((part, i) => {
+        gl.uniformMatrix4fv(lineProg.uPart, false, matrices[part.slot]);
+        gl.bindBuffer(gl.ARRAY_BUFFER, meshes[i].buf);
+        gl.enableVertexAttribArray(lineProg.aPos);
+        gl.vertexAttribPointer(lineProg.aPos, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, meshes[i].edgeBuf);
+        gl.drawElements(gl.LINES, meshes[i].edgeCount, gl.UNSIGNED_INT, 0);
+      });
+    }
+
+    if (state.showBones) {
+      const world = pose.map((m) => [m[11], m[3] - state.ground, m[7]]);   // the joint: model -> world, on the grid
+      const v = [];
+      for (let p = 0; p < 16; p++) {
+        const parent = model.parents[p];
+        if (parent < 0) continue;
+        v.push(...world[p], ...world[parent]);
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, boneBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.DYNAMIC_DRAW);
+      boneCount = v.length / 3;
+      gl.disable(gl.DEPTH_TEST);
+      drawLines(viewProj, boneBuffer, boneCount, [1.0, 0.42, 0.38]);
+      gl.enable(gl.DEPTH_TEST);
+    }
+  }
+
+  statusBox.textContent = `${state.fighter} · motion ${state.motion} · frame ${state.frame + 1}/${state.frames}`
+    + " · drag to turn, wheel to zoom, space plays";
+  requestAnimationFrame(tick);
+}
+
+// ---------------------------------------------------------------------------- playback
+
+let last = 0, acc = 0;
+
+function tick(now) {
+  const dt = last ? (now - last) / 1000 : 0;
+  last = now;
+  if (state.playing && motion) {
+    acc += dt * 60;                       // one motion frame per 1/60 s, as the arcade runs
+    while (acc >= 1) {
+      acc -= 1;
+      state.frame = (state.frame + 1) % state.frames;
+    }
+    document.getElementById("frame").value = String(state.frame);
+    updateFrameLabel();
+    updateReadout();
+  }
+  render();
+}
+
+// ---------------------------------------------------------------------------- UI
+
+function updateFrameLabel() {
+  document.getElementById("frameNo").textContent = `${state.frame + 1} / ${state.frames}`;
+}
+
+function updateReadout() {
+  if (!motion) return;
+  const ch = motion.channels[Math.min(state.frame, motion.channels.length - 1)];
+  const rows = ["<table>"];
+  for (const e of motion.map) {
+    const a = e.order.map((c) => (ch[3 * e.triple + c] * 360 / 65536).toFixed(1).padStart(6));
+    rows.push(`<tr class="${e.known ? "" : "guess"}"><td>${e.name}</td>`
+      + `<td class="num">${a.join(" ")}</td></tr>`);
+  }
+  rows.push("</table>");
+  readout.innerHTML = rows.join("");
+}
+
+function bindUI() {
+  const fighter = document.getElementById("fighter");
+  fighter.innerHTML = state.fighters.map((n) => `<option>${n}</option>`).join("");
+  fighter.value = state.fighter;
+  fighter.onchange = () => {
+    state.fighter = fighter.value;
+    loadModel();
+    loadMotion();
+  };
+
+  document.getElementById("bones").checked = state.showBones;
+  document.getElementById("wire").checked = state.wireframe;
+  document.getElementById("grid").checked = state.showGrid;
+  document.getElementById("guess").checked = state.guess;
+  document.getElementById("motion").value = String(state.motion);
+  document.getElementById("frame").value = String(state.frame);
+
+  const level = document.getElementById("level");
+  level.value = state.level;
+  level.onchange = () => { state.level = level.value; loadModel(); };
+
+  const mode = document.getElementById("mode");
+  mode.value = state.mode;
+  mode.onchange = () => { state.mode = mode.value; loadMotion(); };
+
+  const guess = document.getElementById("guess");
+  guess.onchange = () => { state.guess = guess.checked; loadMotion(); };
+
+  const motionBox = document.getElementById("motion");
+  const changeMotion = (n) => {
+    state.motion = Math.min(Math.max(n, 1), 1359);
+    motionBox.value = String(state.motion);
+    state.frame = 0;
+    loadMotion();
+  };
+  motionBox.onchange = () => changeMotion(parseInt(motionBox.value, 10) || 1);
+  document.getElementById("prev").onclick = () => changeMotion(state.motion - 1);
+  document.getElementById("next").onclick = () => changeMotion(state.motion + 1);
+
+  const frame = document.getElementById("frame");
+  frame.oninput = () => {
+    state.frame = parseInt(frame.value, 10);
+    updateFrameLabel();
+    updateReadout();
+  };
+
+  const play = document.getElementById("play");
+  const setPlaying = (on) => {
+    state.playing = on;
+    play.innerHTML = on ? "&#10073;&#10073;" : "&#9654;";
+    play.classList.toggle("on", on);
+  };
+  play.onclick = () => setPlaying(!state.playing);
+
+  const bones = document.getElementById("bones");
+  bones.onchange = () => { state.showBones = bones.checked; };
+  const wire = document.getElementById("wire");
+  wire.onchange = () => { state.wireframe = wire.checked; };
+  const grid = document.getElementById("grid");
+  grid.onchange = () => { state.showGrid = grid.checked; };
+
+  window.addEventListener("keydown", (e) => {
+    if (e.target instanceof HTMLInputElement && e.target.type === "number") return;
+    if (e.key === " ") { e.preventDefault(); setPlaying(!state.playing); }
+    else if (e.key === "ArrowRight") { state.frame = Math.min(state.frame + 1, state.frames - 1); }
+    else if (e.key === "ArrowLeft") { state.frame = Math.max(state.frame - 1, 0); }
+    else if (e.key === "r" || e.key === "R") { state.yaw = 24; state.pitch = 9; state.dist = state.height * 2.25; }
+    else if (e.key === "," ) changeMotion(state.motion - 1);
+    else if (e.key === ".") changeMotion(state.motion + 1);
+    else return;
+    e.preventDefault();
+    document.getElementById("frame").value = String(state.frame);
+    updateFrameLabel();
+    updateReadout();
+  });
+}
+
+// ---------------------------------------------------------------------------- camera input
+
+let dragging = null;
+
+canvas.addEventListener("pointerdown", (e) => {
+  dragging = { x: e.clientX, y: e.clientY };
+  canvas.classList.add("dragging");
+  canvas.setPointerCapture(e.pointerId);
+});
+
+canvas.addEventListener("pointermove", (e) => {
+  if (!dragging) return;
+  state.yaw -= (e.clientX - dragging.x) * 0.45;
+  state.pitch = Math.min(Math.max(state.pitch + (e.clientY - dragging.y) * 0.35, -88), 88);
+  dragging = { x: e.clientX, y: e.clientY };
+});
+
+canvas.addEventListener("pointerup", (e) => {
+  dragging = null;
+  canvas.classList.remove("dragging");
+  canvas.releasePointerCapture(e.pointerId);
+});
+
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  state.dist = Math.min(Math.max(state.dist * (1 + Math.sign(e.deltaY) * 0.08), 0.4), 20);
+}, { passive: false });
+
+// ---------------------------------------------------------------------------- start
+
+(async function start() {
+  buildGrid();
+  try {
+    const info = await getJSON("/api/fighters");
+    state.fighters = info.names;
+  } catch (e) {
+    statusBox.textContent = "cannot reach the server: " + e.message;
+    return;
+  }
+  bindUI();
+  await loadModel();
+  await loadMotion();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

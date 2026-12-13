@@ -14,6 +14,7 @@ PlayStation 1: 1 player vs computer and 2 players (PvP).
 | `OriginalROM/` | Your `vf2.zip` (ignored by git) |
 | `engine/` | PS1 engine, written by hand in C on PSn00bSDK (modules and conventions: `engine/README.md`) |
 | `tools/extract/` | PC pipeline: `vf2.zip` → models, textures, animations and samples for the PS1 |
+| `tools/view/` | Development viewer: a fighter and its motions in the browser (`tools/view/README.md`) |
 | `tools/bgm/` | BGM render (SCSP) to WAV → CD-DA tracks |
 | `docs/` | The game's behaviour, documented from the arcade code (frame data, states, AI) |
 | `extern/vf2-recomp/` | Submodule: fork of vf2-recomp, used as a reference and extraction lab |
