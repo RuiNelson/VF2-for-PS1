@@ -97,16 +97,20 @@ def decode(rom: Rom, model: int, side: int = 0) -> dict | None:
         link = (attr >> 8) & 3
         if link:
             verts = [p1, p0, n0, n1][:nv]
-            uv = tex = None
+            uv = tex = hdr = texels = None
             if not tha & 0x00800000 and not tpa & 0x00800000:
-                h0, _h1, h2 = rom.tex16(tha), rom.tex16(tha + 1), rom.tex16(tha + 2)
+                h0, h1, h2, h3 = (rom.tex16(tha + k) for k in range(4))
+                hdr = (h0, h1, h2, h3)
                 if h0 & 0x4000:
                     w, h = 32 << (h0 & 7), 32 << ((h0 >> 3) & 7)
                     tex = ((h2 >> 12) & 1, 32 * (h2 & 0x3F), 32 * ((h2 >> 6) & 0x1F), w, h)
                     # texture points: V then U per vertex, in 1/8 texel, from the texture's origin
                     uv = [(rom.tex16(tpa + 2 * i + 1) / (8 * w), rom.tex16(tpa + 2 * i) / (8 * h))
                           for i in range(nv)]
-            polys.append({"v": verts, "uv": uv, "tex": tex, "double": bool(attr & 0x20000)})
+                    # the same, in texels from the texture's origin (what a PS1 texture is cut from)
+                    texels = [(rom.tex16(tpa + 2 * i + 1) / 8, rom.tex16(tpa + 2 * i) / 8) for i in range(nv)]
+            polys.append({"v": verts, "uv": uv, "tex": tex, "double": bool(attr & 0x20000), "hdr": hdr,
+                          "texels": texels if uv else None, "normal": normal, "attr": attr})
             quads, tris = quads + quad, tris + (not quad)
             bad += not normal_agrees(verts, normal)
         # every record moves the texture points and header on, drawn or not
